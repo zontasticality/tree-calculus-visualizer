@@ -5,23 +5,21 @@
   import ViewContainer from './ViewContainer.svelte';
 
   let {
+    id,
     data,
     selected = false,
-    onExpand,
-    onViewChange,
   }: {
+    id: string;
     data: NodeData;
     selected?: boolean;
-    onExpand?: () => void;
-    onViewChange?: (view: ViewType) => void;
   } = $props();
 
   function handleViewChange(view: ViewType) {
-    onViewChange?.(view);
+    data.onViewChange?.(id, view);
   }
 
   function handleExpand() {
-    onExpand?.();
+    data.onExpand?.(id);
   }
 </script>
 

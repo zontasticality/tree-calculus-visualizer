@@ -13,6 +13,11 @@ export type CNFView = 'clause-list' | 'factor-graph';
 
 export type ViewType = FormulaView | CNFView;
 
+// Callback types for node interactions
+export type ViewChangeCallback = (nodeId: string, view: ViewType) => void;
+export type ExpandCallback = (nodeId: string) => void;
+export type TraceStepCallback = (nodeId: string, stepIndex: number) => void;
+
 // Base node data shared by all nodes
 // We use index signature to satisfy SvelteFlow's Record<string, unknown> requirement
 interface BaseNodeData {
@@ -20,6 +25,9 @@ interface BaseNodeData {
   id: string;
   label: string;
   expanded?: boolean;
+  // Callbacks passed through data for SvelteFlow
+  onViewChange?: ViewChangeCallback;
+  onExpand?: ExpandCallback;
 }
 
 // Formula node: holds a propositional logic formula
@@ -37,6 +45,7 @@ export interface CNFNodeData extends BaseNodeData {
   hornFormula?: HornFormula; // Present if CNF is Horn
   activeView: CNFView;
   trace?: AlgorithmTrace<HornSATState>; // For animated solving
+  onTraceStep?: TraceStepCallback;
 }
 
 // HornSAT solver state for animation

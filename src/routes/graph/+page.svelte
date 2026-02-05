@@ -11,7 +11,7 @@
     type Connection,
     MarkerType,
   } from '@xyflow/svelte';
-  import type { OnConnectStart, OnConnectEnd, OnConnect } from '@xyflow/system';
+  import type { OnConnectStart, OnConnectEnd, OnConnect, FinalConnectionState } from '@xyflow/system';
   import '@xyflow/svelte/dist/style.css';
   import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
@@ -47,6 +47,7 @@
   let transformMenuPos = $state({ x: 0, y: 0 });
   let transformSourceNodeId = $state<string | null>(null);
   let availableTransforms = $state<TransformDefinition[]>([]);
+  let connectionMade = $state(false); // Track if connection was successful
 
   // Node type mapping for SvelteFlow
   const nodeTypes: NodeTypes = {
@@ -56,6 +57,48 @@
   // Derived state
   const selectedNode = $derived(nodes.find(n => n.id === selectedNodeId));
   const expandedNode = $derived(nodes.find(n => n.id === expandedNodeId));
+
+  // Callbacks to pass through node data
+  function handleViewChange(nodeId: string, view: ViewType) {
+    nodes = nodes.map(n => {
+      if (n.id === nodeId) {
+        return {
+          ...n,
+          data: { ...n.data, activeView: view } as NodeData,
+        };
+      }
+      return n;
+    });
+  }
+
+  function handleExpand(nodeId: string) {
+    expandedNodeId = nodeId;
+  }
+
+  function handleTraceStep(nodeId: string, stepIndex: number) {
+    nodes = nodes.map(n => {
+      if (n.id === nodeId && n.data.kind === 'cnf' && n.data.trace) {
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            trace: goToStep(n.data.trace, stepIndex),
+          } as CNFNodeData,
+        };
+      }
+      return n;
+    });
+  }
+
+  // Inject callbacks into node data
+  function injectCallbacks(data: NodeData): NodeData {
+    return {
+      ...data,
+      onViewChange: handleViewChange,
+      onExpand: handleExpand,
+      ...(data.kind === 'cnf' ? { onTraceStep: handleTraceStep } : {}),
+    } as NodeData;
+  }
 
   function handleInput(value: string) {
     input = value;
@@ -91,7 +134,7 @@
       id: formulaData.id,
       type: 'custom',
       position: { x, y },
-      data: formulaData,
+      data: injectCallbacks(formulaData),
     };
 
     nodes = [...nodes, newNode];
@@ -100,6 +143,8 @@
 
   const handleConnect: OnConnect = (connection) => {
     if (!connection.source || !connection.target) return;
+
+    connectionMade = true; // Mark that a connection was made
 
     const newEdge: Edge = {
       id: `e-${connection.source}-${connection.target}`,
@@ -136,12 +181,20 @@
   }
 
   const handleConnectStart: OnConnectStart = (event, params) => {
+    connectionMade = false; // Reset flag
     if (params.handleType === 'source' && params.nodeId) {
       transformSourceNodeId = params.nodeId;
     }
   };
 
-  const handleConnectEnd: OnConnectEnd = (event) => {
+  const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
+    // Only show transform menu if connection was NOT made to another node
+    if (connectionMade) {
+      transformSourceNodeId = null;
+      connectionMade = false;
+      return;
+    }
+
     if (!transformSourceNodeId) return;
 
     const sourceNode = nodes.find(n => n.id === transformSourceNodeId);
@@ -183,7 +236,7 @@
       id: result.outputData.id,
       type: 'custom',
       position: { x, y },
-      data: result.outputData,
+      data: injectCallbacks(result.outputData),
     };
 
     // Create edge from source to new node
@@ -207,33 +260,6 @@
     transformSourceNodeId = null;
   }
 
-  function handleViewChange(nodeId: string, view: ViewType) {
-    nodes = nodes.map(n => {
-      if (n.id === nodeId) {
-        return {
-          ...n,
-          data: { ...n.data, activeView: view } as NodeData,
-        };
-      }
-      return n;
-    });
-  }
-
-  function handleTraceStep(nodeId: string, stepIndex: number) {
-    nodes = nodes.map(n => {
-      if (n.id === nodeId && n.data.kind === 'cnf' && n.data.trace) {
-        return {
-          ...n,
-          data: {
-            ...n.data,
-            trace: goToStep(n.data.trace, stepIndex),
-          } as CNFNodeData,
-        };
-      }
-      return n;
-    });
-  }
-
   function closeModal() {
     expandedNodeId = null;
   }
@@ -251,6 +277,9 @@
         deleteSelectedNode();
       }
     }
+    if (e.key === 'Escape') {
+      closeTransformMenu();
+    }
   }
 </script>
 
@@ -262,55 +291,39 @@
 
 {#if browser}
   <div class="page">
-    <PaneGroup direction="horizontal" class="h-full">
-      <!-- Left Sidebar -->
-      <Pane defaultSize={18} minSize={12}>
-        <div class="sidebar">
-          <div class="sidebar-section">
-            <h3>Input</h3>
-            <div class="input-row">
-              <CodeMirrorEditor
-                bind:value={input}
-                {language}
-                oninput={handleInput}
-              />
-              <button class="add-btn" onclick={createNodeFromInput} title="Add to canvas">+</button>
-            </div>
-            {#if parseError}
-              <div class="error">{parseError}</div>
-            {/if}
-          </div>
+    <!-- Top Toolbar -->
+    <header class="toolbar">
+      <a href="/" class="back-link">← Back</a>
 
-          <div class="sidebar-section">
-            <h3>Presets</h3>
-            <div class="presets">
-              {#each presets as preset}
-                <button
-                  class="preset-chip"
-                  class:active={activePreset === preset.name}
-                  onclick={() => selectPreset(preset)}
-                  title={preset.description}
-                >{preset.name}</button>
-              {/each}
-            </div>
-          </div>
+      <div class="input-section">
+        <CodeMirrorEditor
+          bind:value={input}
+          {language}
+          oninput={handleInput}
+        />
+        <button class="add-btn" onclick={createNodeFromInput} title="Add to canvas">+</button>
+      </div>
 
-          <div class="sidebar-section">
-            <h3>Help</h3>
-            <ul class="help-list">
-              <li>Type a formula and click + to add</li>
-              <li>Drag from right handle to transform</li>
-              <li>Double-click node to expand</li>
-              <li>Delete/Backspace to remove</li>
-            </ul>
-          </div>
-        </div>
-      </Pane>
+      <div class="presets-section">
+        {#each presets as preset}
+          <button
+            class="preset-chip"
+            class:active={activePreset === preset.name}
+            onclick={() => selectPreset(preset)}
+            title={preset.description}
+          >{preset.name}</button>
+        {/each}
+      </div>
 
-      <PaneResizer class="resizer" />
+      {#if parseError}
+        <div class="error">{parseError}</div>
+      {/if}
+    </header>
 
+    <!-- Main Content -->
+    <PaneGroup direction="horizontal" class="main-content">
       <!-- Canvas -->
-      <Pane defaultSize={60} minSize={40}>
+      <Pane defaultSize={75} minSize={50}>
         <div class="canvas-wrapper">
           <SvelteFlow
             {nodes}
@@ -348,8 +361,8 @@
 
       <PaneResizer class="resizer" />
 
-      <!-- Right Properties Panel -->
-      <Pane defaultSize={22} minSize={15} collapsible>
+      <!-- Properties Panel -->
+      <Pane defaultSize={25} minSize={15} collapsible>
         <div class="properties">
           {#if selectedNode}
             <div class="prop-section">
@@ -374,6 +387,14 @@
           {:else}
             <div class="no-selection">
               <p>Select a node to view properties</p>
+              <div class="help">
+                <p><strong>Shortcuts:</strong></p>
+                <ul>
+                  <li>Drag from handle → Transform</li>
+                  <li>Double-click → Expand</li>
+                  <li>Delete/Backspace → Remove</li>
+                </ul>
+              </div>
             </div>
           {/if}
         </div>
@@ -406,60 +427,38 @@
     flex-direction: column;
   }
 
-  :global(.h-full) {
-    height: 100%;
-  }
-
-  :global(.resizer) {
-    width: 4px;
-    background: #ddd;
-    cursor: col-resize;
-    transition: background 0.15s;
-  }
-
-  :global(.resizer:hover),
-  :global(.resizer[data-state="dragging"]) {
-    background: #667eea;
-  }
-
-  .sidebar, .properties {
-    height: 100%;
-    overflow-y: auto;
-    padding: 1rem;
+  /* Toolbar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 1rem;
     background: #fff;
-    border-right: 1px solid #ddd;
+    border-bottom: 1px solid #ddd;
+    flex-wrap: wrap;
   }
 
-  .properties {
-    border-right: none;
-    border-left: 1px solid #ddd;
+  .back-link {
+    color: #667eea;
+    text-decoration: none;
+    font-weight: 500;
+    white-space: nowrap;
   }
 
-  .sidebar-section, .prop-section {
-    margin-bottom: 1.5rem;
+  .back-link:hover {
+    text-decoration: underline;
   }
 
-  h3 {
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #888;
-    margin: 0 0 0.5rem 0;
-  }
-
-  h4 {
-    font-size: 0.75rem;
-    color: #666;
-    margin: 0.75rem 0 0.5rem 0;
-  }
-
-  .input-row {
+  .input-section {
     display: flex;
     gap: 0.5rem;
     align-items: stretch;
+    flex: 1;
+    min-width: 200px;
+    max-width: 500px;
   }
 
-  .input-row :global(.cm-wrapper) {
+  .input-section :global(.cm-wrapper) {
     flex: 1;
   }
 
@@ -480,20 +479,10 @@
     border-color: #667eea;
   }
 
-  .error {
-    margin-top: 0.5rem;
-    padding: 0.4rem 0.6rem;
-    background: #fff0f0;
-    border: 1px solid #e88;
-    border-radius: 4px;
-    font-size: 0.8rem;
-    color: #c33;
-  }
-
-  .presets {
+  .presets-section {
     display: flex;
-    flex-wrap: wrap;
     gap: 0.3rem;
+    flex-wrap: wrap;
   }
 
   .preset-chip {
@@ -505,6 +494,7 @@
     font-size: 0.72rem;
     color: #555;
     transition: all 0.15s;
+    white-space: nowrap;
   }
 
   .preset-chip:hover {
@@ -518,12 +508,31 @@
     border-color: #667eea;
   }
 
-  .help-list {
-    margin: 0;
-    padding-left: 1.2rem;
+  .error {
+    padding: 0.3rem 0.6rem;
+    background: #fff0f0;
+    border: 1px solid #e88;
+    border-radius: 4px;
     font-size: 0.8rem;
-    color: #666;
-    line-height: 1.6;
+    color: #c33;
+  }
+
+  /* Main content */
+  :global(.main-content) {
+    flex: 1;
+    min-height: 0;
+  }
+
+  :global(.resizer) {
+    width: 4px;
+    background: #ddd;
+    cursor: col-resize;
+    transition: background 0.15s;
+  }
+
+  :global(.resizer:hover),
+  :global(.resizer[data-state="dragging"]) {
+    background: #667eea;
   }
 
   .canvas-wrapper {
@@ -582,6 +591,33 @@
     margin-top: 0.15rem;
   }
 
+  /* Properties panel */
+  .properties {
+    height: 100%;
+    overflow-y: auto;
+    padding: 1rem;
+    background: #fff;
+    border-left: 1px solid #ddd;
+  }
+
+  .prop-section {
+    margin-bottom: 1.5rem;
+  }
+
+  h3 {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #888;
+    margin: 0 0 0.5rem 0;
+  }
+
+  h4 {
+    font-size: 0.75rem;
+    color: #666;
+    margin: 0.75rem 0 0.5rem 0;
+  }
+
   .prop-kind {
     font-size: 0.85rem;
     color: #666;
@@ -616,11 +652,29 @@
   }
 
   .no-selection {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 100%;
     color: #999;
     font-size: 0.9rem;
+  }
+
+  .no-selection p {
+    margin: 0 0 1rem 0;
+  }
+
+  .help {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px solid #eee;
+  }
+
+  .help p {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.8rem;
+  }
+
+  .help ul {
+    margin: 0;
+    padding-left: 1.2rem;
+    font-size: 0.75rem;
+    line-height: 1.6;
   }
 </style>
