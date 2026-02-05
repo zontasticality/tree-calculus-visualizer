@@ -7,10 +7,10 @@
       icon: '🌳'
     },
     {
-      title: 'HornSAT Transformation',
-      description: 'Parse and visualize propositional logic formulas with TeX rendering.',
-      href: '/hornsat',
-      icon: '📐'
+      title: 'Transformation Graph',
+      description: 'Node-based editor for logic transformations. Explore Curry-Howard correspondence.',
+      href: '/graph',
+      icon: '◎'
     }
   ];
 </script>
