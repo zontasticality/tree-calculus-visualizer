@@ -8,10 +8,9 @@
     type Node,
     type Edge,
     type NodeTypes,
-    type Connection,
     MarkerType,
   } from '@xyflow/svelte';
-  import type { OnConnectStart, OnConnectEnd, OnConnect, FinalConnectionState } from '@xyflow/system';
+  import type { OnConnectStart, OnConnectEnd } from '@xyflow/system';
   import '@xyflow/svelte/dist/style.css';
   import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
@@ -47,7 +46,6 @@
   let transformMenuPos = $state({ x: 0, y: 0 });
   let transformSourceNodeId = $state<string | null>(null);
   let availableTransforms = $state<TransformDefinition[]>([]);
-  let connectionMade = $state(false); // Track if connection was successful
 
   // Node type mapping for SvelteFlow
   const nodeTypes: NodeTypes = {
@@ -141,21 +139,6 @@
     selectedNodeId = newNode.id;
   }
 
-  const handleConnect: OnConnect = (connection) => {
-    if (!connection.source || !connection.target) return;
-
-    connectionMade = true; // Mark that a connection was made
-
-    const newEdge: Edge = {
-      id: `e-${connection.source}-${connection.target}`,
-      source: connection.source,
-      target: connection.target,
-      markerEnd: { type: MarkerType.ArrowClosed },
-    };
-
-    edges = [...edges, newEdge];
-  };
-
   // Double-click detection for node expansion
   let lastClickTime = 0;
   let lastClickNodeId = '';
@@ -181,20 +164,14 @@
   }
 
   const handleConnectStart: OnConnectStart = (event, params) => {
-    connectionMade = false; // Reset flag
+    // Only track when dragging from source (right) handle
     if (params.handleType === 'source' && params.nodeId) {
       transformSourceNodeId = params.nodeId;
     }
   };
 
   const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
-    // Only show transform menu if connection was NOT made to another node
-    if (connectionMade) {
-      transformSourceNodeId = null;
-      connectionMade = false;
-      return;
-    }
-
+    // Always show transform menu when connection drag ends (from source handle)
     if (!transformSourceNodeId) return;
 
     const sourceNode = nodes.find(n => n.id === transformSourceNodeId);
@@ -330,7 +307,6 @@
             {edges}
             {nodeTypes}
             fitView
-            onconnect={handleConnect}
             onnodeclick={handleNodeClick}
             onpaneclick={handlePaneClick}
             onconnectstart={handleConnectStart}

@@ -1,59 +1,47 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import {
-    SvelteFlow,
-    Background,
-    type Node,
-    type Edge,
-    type NodeTypes,
-    Position,
-    MarkerType,
-  } from '@xyflow/svelte';
-  import '@xyflow/svelte/dist/style.css';
   import type { Prop } from '$lib/ast/propositional';
 
   let { formula, compact = false }: { formula: Prop; compact?: boolean } = $props();
 
   // Layout options
   let shareSubterms = $state(true);
-  let layoutDirection = $state<'TB' | 'LR'>('TB'); // Top-to-bottom or left-to-right
+  let layoutDirection = $state<'TB' | 'LR'>('TB');
 
   interface AstNode {
     id: string;
     label: string;
     kind: string;
-    children: string[]; // IDs of child nodes
+    children: string[];
+    x: number;
+    y: number;
   }
 
-  // Build AST nodes with optional subterm sharing
-  function buildAst(prop: Prop, share: boolean): { nodes: Map<string, AstNode>; rootId: string } {
-    const nodes = new Map<string, AstNode>();
+  interface LayoutResult {
+    nodes: AstNode[];
+    edges: { from: string; to: string; fromX: number; fromY: number; toX: number; toY: number }[];
+    width: number;
+    height: number;
+  }
+
+  function buildAndLayoutAst(prop: Prop, share: boolean, direction: 'TB' | 'LR'): LayoutResult {
+    const nodesMap = new Map<string, AstNode>();
     const termToId = share ? new Map<string, string>() : null;
     let idCounter = 0;
 
     function getTermKey(prop: Prop): string {
       switch (prop.kind) {
-        case 'var':
-          return `var:${prop.name}`;
-        case 'true':
-          return 'true';
-        case 'false':
-          return 'false';
-        case 'not':
-          return `not:${getTermKey(prop.inner)}`;
-        case 'and':
-          return `and:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
-        case 'or':
-          return `or:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
-        case 'implies':
-          return `implies:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
-        case 'iff':
-          return `iff:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
+        case 'var': return `var:${prop.name}`;
+        case 'true': return 'true';
+        case 'false': return 'false';
+        case 'not': return `not:${getTermKey(prop.inner)}`;
+        case 'and': return `and:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
+        case 'or': return `or:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
+        case 'implies': return `implies:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
+        case 'iff': return `iff:${getTermKey(prop.left)}:${getTermKey(prop.right)}`;
       }
     }
 
     function visit(prop: Prop): string {
-      // Check for shared subterm
       if (termToId) {
         const key = getTermKey(prop);
         const existing = termToId.get(key);
@@ -61,8 +49,6 @@
       }
 
       const id = `n${idCounter++}`;
-
-      // Record this term
       if (termToId) {
         termToId.set(getTermKey(prop), id);
       }
@@ -71,15 +57,9 @@
       let children: string[] = [];
 
       switch (prop.kind) {
-        case 'var':
-          label = prop.name;
-          break;
-        case 'true':
-          label = '⊤';
-          break;
-        case 'false':
-          label = '⊥';
-          break;
+        case 'var': label = prop.name; break;
+        case 'true': label = '⊤'; break;
+        case 'false': label = '⊥'; break;
         case 'not':
           label = '¬';
           children = [visit(prop.inner)];
@@ -102,119 +82,90 @@
           break;
       }
 
-      nodes.set(id, { id, label, kind: prop.kind, children });
+      nodesMap.set(id, { id, label, kind: prop.kind, children, x: 0, y: 0 });
       return id;
     }
 
     const rootId = visit(prop);
-    return { nodes, rootId };
-  }
 
-  // Layout using simple tree algorithm
-  function layoutTree(
-    astNodes: Map<string, AstNode>,
-    rootId: string,
-    direction: 'TB' | 'LR'
-  ): { nodes: Node[]; edges: Edge[] } {
-    const flowNodes: Node[] = [];
-    const flowEdges: Edge[] = [];
-    const nodePositions = new Map<string, { x: number; y: number }>();
+    // Calculate positions using a simple tree layout
     const nodeLevels = new Map<string, number>();
-    const levelWidths = new Map<number, number>();
+    const levelNodes = new Map<number, string[]>();
 
-    // Calculate levels (depth) for each node
     function calcLevels(id: string, level: number) {
       const existing = nodeLevels.get(id);
       if (existing !== undefined && existing <= level) return;
       nodeLevels.set(id, level);
 
-      const node = astNodes.get(id)!;
+      const node = nodesMap.get(id)!;
       for (const childId of node.children) {
         calcLevels(childId, level + 1);
       }
     }
     calcLevels(rootId, 0);
 
-    // Group nodes by level
-    const levelNodes = new Map<number, string[]>();
     for (const [id, level] of nodeLevels) {
       if (!levelNodes.has(level)) levelNodes.set(level, []);
       levelNodes.get(level)!.push(id);
     }
 
-    // Position nodes
-    const nodeSpacing = compact ? 60 : 80;
-    const levelSpacing = compact ? 50 : 70;
+    const nodeSpacing = compact ? 50 : 70;
+    const levelSpacing = compact ? 45 : 60;
+    const padding = 30;
+
+    let maxX = 0;
+    let maxY = 0;
 
     for (const [level, ids] of levelNodes) {
-      const width = ids.length * nodeSpacing;
-      levelWidths.set(level, width);
-
       ids.forEach((id, i) => {
-        const x = (i - (ids.length - 1) / 2) * nodeSpacing;
-        const y = level * levelSpacing;
+        const node = nodesMap.get(id)!;
+        const xPos = padding + (i - (ids.length - 1) / 2) * nodeSpacing + (ids.length - 1) * nodeSpacing / 2;
+        const yPos = padding + level * levelSpacing;
 
         if (direction === 'TB') {
-          nodePositions.set(id, { x, y });
+          node.x = xPos;
+          node.y = yPos;
         } else {
-          nodePositions.set(id, { x: y, y: x });
+          node.x = yPos;
+          node.y = xPos;
         }
+
+        maxX = Math.max(maxX, node.x);
+        maxY = Math.max(maxY, node.y);
       });
     }
 
-    // Create flow nodes
-    for (const [id, astNode] of astNodes) {
-      const pos = nodePositions.get(id) ?? { x: 0, y: 0 };
-      const isLeaf = astNode.children.length === 0;
-      const isOperator = ['not', 'and', 'or', 'implies', 'iff'].includes(astNode.kind);
-
-      flowNodes.push({
-        id,
-        position: pos,
-        data: { label: astNode.label },
-        type: 'default',
-        style: `
-          background: ${isLeaf ? '#e3f2fd' : isOperator ? '#f3e5f5' : '#fff'};
-          border: 1px solid ${isLeaf ? '#90caf9' : isOperator ? '#ce93d8' : '#ccc'};
-          border-radius: ${isLeaf ? '4px' : '50%'};
-          padding: ${compact ? '2px 6px' : '4px 10px'};
-          font-size: ${compact ? '11px' : '14px'};
-          font-family: 'Fira Code', monospace;
-          min-width: ${isLeaf ? 'auto' : compact ? '20px' : '28px'};
-          min-height: ${isLeaf ? 'auto' : compact ? '20px' : '28px'};
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        `,
-        sourcePosition: direction === 'TB' ? Position.Bottom : Position.Right,
-        targetPosition: direction === 'TB' ? Position.Top : Position.Left,
-      });
-    }
-
-    // Create edges
-    for (const [id, astNode] of astNodes) {
-      for (let i = 0; i < astNode.children.length; i++) {
-        const childId = astNode.children[i];
-        // Check if this edge already exists (for shared subterms)
-        const edgeId = `e-${id}-${childId}-${i}`;
-        flowEdges.push({
-          id: edgeId,
-          source: id,
-          target: childId,
-          style: 'stroke: #999; stroke-width: 1.5px;',
-          markerEnd: { type: MarkerType.ArrowClosed, color: '#999' },
+    // Build edges
+    const edges: LayoutResult['edges'] = [];
+    for (const [id, node] of nodesMap) {
+      for (const childId of node.children) {
+        const child = nodesMap.get(childId)!;
+        edges.push({
+          from: id,
+          to: childId,
+          fromX: node.x,
+          fromY: node.y,
+          toX: child.x,
+          toY: child.y,
         });
       }
     }
 
-    return { nodes: flowNodes, edges: flowEdges };
+    return {
+      nodes: Array.from(nodesMap.values()),
+      edges,
+      width: maxX + padding * 2,
+      height: maxY + padding * 2,
+    };
   }
 
-  // Reactive graph data
-  const graphData = $derived.by(() => {
-    const { nodes: astNodes, rootId } = buildAst(formula, shareSubterms);
-    return layoutTree(astNodes, rootId, layoutDirection);
-  });
+  const layout = $derived(buildAndLayoutAst(formula, shareSubterms, layoutDirection));
+
+  function getNodeColor(kind: string): { bg: string; border: string } {
+    const isLeaf = ['var', 'true', 'false'].includes(kind);
+    if (isLeaf) return { bg: '#e3f2fd', border: '#90caf9' };
+    return { bg: '#f3e5f5', border: '#ce93d8' };
+  }
 </script>
 
 <div class="ast-tree-view" class:compact>
@@ -235,25 +186,75 @@
   {/if}
 
   <div class="graph-container">
-    <SvelteFlow
-      nodes={graphData.nodes}
-      edges={graphData.edges}
-      fitView
-      nodesDraggable={!compact}
-      nodesConnectable={false}
-      elementsSelectable={false}
-      panOnDrag={!compact}
-      zoomOnScroll={!compact}
-      zoomOnPinch={!compact}
-      zoomOnDoubleClick={false}
-      preventScrolling={!compact}
-      minZoom={0.5}
-      maxZoom={2}
+    <svg
+      viewBox="0 0 {Math.max(layout.width, 100)} {Math.max(layout.height, 80)}"
+      preserveAspectRatio="xMidYMid meet"
     >
-      {#if !compact}
-        <Background />
-      {/if}
-    </SvelteFlow>
+      <defs>
+        <marker
+          id="ast-arrow"
+          markerWidth="6"
+          markerHeight="6"
+          refX="5"
+          refY="3"
+          orient="auto"
+        >
+          <polygon points="0 0, 6 3, 0 6" fill="#999" />
+        </marker>
+      </defs>
+
+      <!-- Edges -->
+      {#each layout.edges as edge (edge.from + '-' + edge.to)}
+        <line
+          x1={edge.fromX}
+          y1={edge.fromY}
+          x2={edge.toX}
+          y2={edge.toY}
+          stroke="#999"
+          stroke-width="1.5"
+          marker-end="url(#ast-arrow)"
+        />
+      {/each}
+
+      <!-- Nodes -->
+      {#each layout.nodes as node (node.id)}
+        {@const colors = getNodeColor(node.kind)}
+        {@const isLeaf = ['var', 'true', 'false'].includes(node.kind)}
+        {@const size = compact ? 12 : 16}
+
+        {#if isLeaf}
+          <rect
+            x={node.x - size}
+            y={node.y - size / 1.5}
+            width={size * 2}
+            height={size * 1.3}
+            rx="3"
+            fill={colors.bg}
+            stroke={colors.border}
+            stroke-width="1.5"
+          />
+        {:else}
+          <circle
+            cx={node.x}
+            cy={node.y}
+            r={size}
+            fill={colors.bg}
+            stroke={colors.border}
+            stroke-width="1.5"
+          />
+        {/if}
+
+        <text
+          x={node.x}
+          y={node.y}
+          text-anchor="middle"
+          dominant-baseline="central"
+          font-size={compact ? 10 : 13}
+          font-family="'Fira Code', monospace"
+          fill="#333"
+        >{node.label}</text>
+      {/each}
+    </svg>
   </div>
 </div>
 
@@ -262,10 +263,6 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    min-height: 150px;
-  }
-
-  .ast-tree-view.compact {
     min-height: 80px;
   }
 
@@ -276,6 +273,7 @@
     background: #f8f8f8;
     border-bottom: 1px solid #eee;
     font-size: 0.8rem;
+    flex-shrink: 0;
   }
 
   .controls label {
@@ -299,15 +297,16 @@
   .graph-container {
     flex: 1;
     min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+    padding: 0.5rem;
   }
 
-  .graph-container :global(.svelte-flow) {
-    background: transparent;
-  }
-
-  .ast-tree-view.compact .graph-container :global(.svelte-flow__controls),
-  .ast-tree-view.compact .graph-container :global(.svelte-flow__minimap),
-  .ast-tree-view.compact .graph-container :global(.svelte-flow__attribution) {
-    display: none;
+  svg {
+    max-width: 100%;
+    max-height: 100%;
+    display: block;
   }
 </style>
