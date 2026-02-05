@@ -1,0 +1,78 @@
+@top Formula { expression }
+
+@precedence {
+  not @left,
+  and @left,
+  or @left,
+  implies @right,
+  iff @left
+}
+
+expression {
+  Iff |
+  nonIff
+}
+
+nonIff {
+  Implies |
+  nonImplies
+}
+
+nonImplies {
+  Or |
+  nonOr
+}
+
+nonOr {
+  And |
+  nonAnd
+}
+
+nonAnd {
+  Not |
+  atom
+}
+
+atom {
+  Variable |
+  True |
+  False |
+  ParenExpr
+}
+
+Iff { nonIff !iff iffOp expression }
+Implies { nonImplies !implies impliesOp nonIff }
+Or { nonOr !or orOp nonImplies }
+And { nonAnd !and andOp nonOr }
+Not { notOp !not nonAnd }
+ParenExpr { "(" expression ")" }
+
+@tokens {
+  space { @whitespace+ }
+
+  Variable { $[a-zA-Z] $[a-zA-Z0-9_]* }
+
+  notOp { "!" | "~" | "¬" }
+  andOp { "&" | "&&" | "∧" | "/\\" }
+  orOp { "|" | "||" | "∨" | "\\/" }
+  impliesOp { "->" | "→" | "=>" | "⇒" }
+  iffOp { "<->" | "↔" | "<=>" | "⇔" }
+
+  "(" ")"
+}
+
+@skip { space }
+
+True {
+  @specialize<Variable, "true"> |
+  @specialize<Variable, "T"> |
+  "⊤"
+}
+
+False {
+  @specialize<Variable, "false"> |
+  @specialize<Variable, "F"> |
+  "⊥"
+}
+
+@external propSource highlighting from "./highlight.ts"
