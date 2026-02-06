@@ -62,3 +62,43 @@ export function getVars(prop: Prop): Set<string> {
       return new Set([...getVars(prop.left), ...getVars(prop.right)]);
   }
 }
+
+// Evaluate a proposition with a given variable assignment
+export function evaluate(prop: Prop, assignment: Map<string, boolean>): boolean {
+  switch (prop.kind) {
+    case 'var':
+      return assignment.get(prop.name) ?? false;
+    case 'true':
+      return true;
+    case 'false':
+      return false;
+    case 'not':
+      return !evaluate(prop.inner, assignment);
+    case 'and':
+      return evaluate(prop.left, assignment) && evaluate(prop.right, assignment);
+    case 'or':
+      return evaluate(prop.left, assignment) || evaluate(prop.right, assignment);
+    case 'implies':
+      return !evaluate(prop.left, assignment) || evaluate(prop.right, assignment);
+    case 'iff':
+      return evaluate(prop.left, assignment) === evaluate(prop.right, assignment);
+  }
+}
+
+// Generate all possible variable assignments for a set of variables
+export function generateAssignments(vars: string[]): Map<string, boolean>[] {
+  const n = vars.length;
+  const assignments: Map<string, boolean>[] = [];
+  const totalCombinations = 1 << n; // 2^n
+
+  for (let i = 0; i < totalCombinations; i++) {
+    const assignment = new Map<string, boolean>();
+    for (let j = 0; j < n; j++) {
+      // Bit j of i determines the value for vars[j]
+      assignment.set(vars[j], ((i >> (n - 1 - j)) & 1) === 1);
+    }
+    assignments.push(assignment);
+  }
+
+  return assignments;
+}

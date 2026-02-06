@@ -1,9 +1,14 @@
 // Transform registry - maps node kinds to available transforms
 
-import type { NodeData, CNFNodeData } from '$lib/nodes/types';
+import type { NodeData, CNFNodeData, CombinatorNodeData } from '$lib/nodes/types';
 import type { TransformDefinition, TransformResult } from './types';
 import { isHornFormula, isCNF } from '$lib/ast/horn';
 import { solveHornSATWithTrace } from './impl/hornsat';
+import { tseitinTransform } from './impl/tseitin';
+import { solveWithResolution } from './impl/resolution';
+import { solveWithDPLL } from './impl/dpll';
+import { formulaToCombinator } from './impl/bracket-abstraction';
+import { solveWith2SAT, is2CNF } from './impl/two-sat';
 
 // Convert formula to CNF (simple: assumes already in CNF form)
 const toCNFTransform: TransformDefinition = {
@@ -38,6 +43,39 @@ const toCNFTransform: TransformDefinition = {
   },
 };
 
+// Tseitin transformation - convert any formula to equisatisfiable CNF
+const tseitinTransformDef: TransformDefinition = {
+  type: 'tseitin',
+  label: 'Tseitin CNF',
+  description: 'Convert formula to equisatisfiable CNF using auxiliary variables',
+  inputKind: 'formula',
+  outputKind: 'cnf',
+  mode: 'animated',
+  isApplicable: (data) => {
+    // Applicable to any formula (more useful for non-CNF formulas)
+    return data.kind === 'formula';
+  },
+  execute: (data): TransformResult<CNFNodeData> | undefined => {
+    if (data.kind !== 'formula') return undefined;
+
+    const result = tseitinTransform(data.formula);
+    const hornResult = isHornFormula(data.formula);
+
+    return {
+      outputData: {
+        id: `tseitin-${Date.now()}`,
+        kind: 'cnf',
+        label: 'Tseitin CNF',
+        cnf: result.cnf,
+        // Only preserve Horn formula if original was Horn and we're parsing it directly
+        hornFormula: undefined,
+        activeView: 'clause-list',
+      },
+      trace: result.trace,
+    };
+  },
+};
+
 // HornSAT solver
 const hornSATTransform: TransformDefinition = {
   type: 'hornsat',
@@ -67,10 +105,140 @@ const hornSATTransform: TransformDefinition = {
   },
 };
 
+// Resolution SAT solver
+const resolutionTransform: TransformDefinition = {
+  type: 'resolution',
+  label: 'Resolution',
+  description: 'Solve CNF using resolution refutation',
+  inputKind: 'cnf',
+  outputKind: 'cnf',
+  mode: 'animated',
+  isApplicable: (data) => data.kind === 'cnf',
+  execute: (data): TransformResult<CNFNodeData> | undefined => {
+    if (data.kind !== 'cnf') return undefined;
+
+    const result = solveWithResolution(data.cnf);
+
+    return {
+      outputData: {
+        ...data,
+        id: `resolution-${Date.now()}`,
+        label: result.satisfiable ? 'SAT' : 'UNSAT',
+        trace: result.trace,
+        activeView: 'resolution-dag',
+      },
+      trace: result.trace,
+    };
+  },
+};
+
+// DPLL SAT solver
+const dpllTransform: TransformDefinition = {
+  type: 'dpll',
+  label: 'DPLL',
+  description: 'Solve CNF using DPLL algorithm with backtracking',
+  inputKind: 'cnf',
+  outputKind: 'cnf',
+  mode: 'animated',
+  isApplicable: (data) => data.kind === 'cnf',
+  execute: (data): TransformResult<CNFNodeData> | undefined => {
+    if (data.kind !== 'cnf') return undefined;
+
+    const result = solveWithDPLL(data.cnf);
+
+    return {
+      outputData: {
+        ...data,
+        id: `dpll-${Date.now()}`,
+        label: result.satisfiable ? 'SAT' : 'UNSAT',
+        trace: result.trace,
+        activeView: 'assignment',
+      },
+      trace: result.trace,
+    };
+  },
+};
+
+// Bracket abstraction - convert formula to combinator proof term
+const bracketAbstractionTransform: TransformDefinition = {
+  type: 'bracket-abstraction',
+  label: 'To Combinator',
+  description: 'Convert formula to SKI combinator proof term (Curry-Howard)',
+  inputKind: 'formula',
+  outputKind: 'combinator',
+  mode: 'animated',
+  isApplicable: (data) => data.kind === 'formula',
+  execute: (data): TransformResult<CombinatorNodeData> | undefined => {
+    if (data.kind !== 'formula') return undefined;
+
+    const result = formulaToCombinator(data.formula);
+
+    if (!result.term) {
+      // Formula is not provable - still return a result but mark it
+      return {
+        outputData: {
+          id: `combinator-${Date.now()}`,
+          kind: 'combinator',
+          label: 'Not Provable',
+          term: { kind: 'I' }, // Placeholder
+          activeView: 'term',
+        },
+        trace: result.trace,
+      };
+    }
+
+    return {
+      outputData: {
+        id: `combinator-${Date.now()}`,
+        kind: 'combinator',
+        label: 'Proof Term',
+        term: result.term,
+        activeView: 'term',
+      },
+      trace: result.trace,
+    };
+  },
+};
+
+// 2-SAT solver
+const twoSATTransform: TransformDefinition = {
+  type: 'two-sat',
+  label: '2-SAT',
+  description: 'Solve 2-CNF using implication graph and SCC',
+  inputKind: 'cnf',
+  outputKind: 'cnf',
+  mode: 'animated',
+  isApplicable: (data) => {
+    if (data.kind !== 'cnf') return false;
+    return is2CNF(data.cnf);
+  },
+  execute: (data): TransformResult<CNFNodeData> | undefined => {
+    if (data.kind !== 'cnf') return undefined;
+
+    const result = solveWith2SAT(data.cnf);
+
+    return {
+      outputData: {
+        ...data,
+        id: `2sat-${Date.now()}`,
+        label: result.satisfiable ? 'SAT' : 'UNSAT',
+        trace: result.trace,
+        activeView: 'implication-graph',
+      },
+      trace: result.trace,
+    };
+  },
+};
+
 // All transforms
 const allTransforms: TransformDefinition[] = [
   toCNFTransform,
+  tseitinTransformDef,
   hornSATTransform,
+  resolutionTransform,
+  dpllTransform,
+  twoSATTransform,
+  bracketAbstractionTransform,
 ];
 
 // Get transforms available for a specific node

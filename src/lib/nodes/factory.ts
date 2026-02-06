@@ -1,7 +1,8 @@
 // Node factory functions
 
 import type { Prop } from '$lib/ast/propositional';
-import type { FormulaNodeData, CNFNodeData } from './types';
+import type { CombTerm } from '$lib/ast/combinator';
+import type { FormulaNodeData, CNFNodeData, CombinatorNodeData } from './types';
 import { isCNF, isHornFormula } from '$lib/ast/horn';
 
 let nodeIdCounter = 0;
@@ -38,6 +39,19 @@ export function createCNFNodeFromFormula(formula: Prop): CNFNodeData | null {
     cnf: cnfResult.value,
     hornFormula: hornResult.ok ? hornResult.value : undefined,
     activeView: 'clause-list',
+  };
+}
+
+export function createCombinatorNode(
+  term: CombTerm,
+  label?: string
+): CombinatorNodeData {
+  return {
+    id: generateId('combinator'),
+    kind: 'combinator',
+    label: label ?? 'Combinator',
+    term,
+    activeView: 'term',
   };
 }
 

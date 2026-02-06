@@ -5,8 +5,14 @@ import type { AlgorithmTrace } from './trace';
 
 // All available transform types
 export type TransformType =
-  | 'to-cnf'      // formula → cnf (manual parsing, not Tseitin yet)
-  | 'hornsat';    // cnf (Horn) → cnf with trace
+  | 'to-cnf'              // formula → cnf (manual parsing, assumes already CNF)
+  | 'tseitin'             // formula → cnf (Tseitin transformation, animated)
+  | 'hornsat'             // cnf (Horn) → cnf with trace
+  | 'resolution'          // cnf → SAT result with resolution proof
+  | 'dpll'                // cnf → SAT result with DPLL trace
+  | 'two-sat'             // cnf (2-CNF) → SAT result with implication graph
+  | 'bracket-abstraction' // formula → combinator (Curry-Howard proof term)
+  | 'reduce';             // combinator → combinator (beta reduction)
 
 // Transform mode: discrete = instant, animated = has trace
 export type TransformMode = 'discrete' | 'animated';
