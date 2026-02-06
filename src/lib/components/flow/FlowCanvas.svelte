@@ -1,0 +1,211 @@
+<script lang="ts">
+  import {
+    SvelteFlow,
+    Controls,
+    Background,
+    MiniMap,
+    useSvelteFlow,
+    type Node,
+    type Edge,
+    type NodeTypes,
+    type OnConnectEnd,
+    MarkerType,
+  } from '@xyflow/svelte';
+
+  import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
+  import type { TransformDefinition } from '$lib/transforms/types';
+  import { getAvailableTransforms, executeTransform } from '$lib/transforms/registry';
+  import { goToStep } from '$lib/transforms/trace';
+  import CustomNode from './CustomNode.svelte';
+  import TransformPickerNode from './TransformPickerNode.svelte';
+
+  // Props from parent
+  let {
+    nodes = $bindable<Node[]>([]),
+    edges = $bindable<Edge[]>([]),
+    onNodeSelect,
+    onNodeExpand,
+  }: {
+    nodes: Node[];
+    edges: Edge[];
+    onNodeSelect?: (nodeId: string | null) => void;
+    onNodeExpand?: (nodeId: string) => void;
+  } = $props();
+
+  // Picker node data type
+  type PickerNodeData = {
+    sourceNodeId: string;
+    transforms: TransformDefinition[];
+    onSelect: (pickerId: string, transform: TransformDefinition) => void;
+    onCancel: (pickerId: string) => void;
+  };
+
+  const nodeTypes: NodeTypes = {
+    custom: CustomNode as any,
+    picker: TransformPickerNode as any,
+  };
+
+  // Get SvelteFlow utilities
+  const { screenToFlowPosition } = useSvelteFlow();
+
+  // Track when picker was just created to prevent immediate removal
+  let pickerJustCreated = false;
+
+  // Double-click detection
+  let lastClickTime = 0;
+  let lastClickNodeId = '';
+
+  function handleNodeClick({ node, event }: { node: Node; event: MouseEvent | TouchEvent }) {
+    const now = Date.now();
+    if (node.id === lastClickNodeId && now - lastClickTime < 300) {
+      // Double click - expand
+      if (node.type === 'custom') {
+        onNodeExpand?.(node.id);
+      }
+      lastClickTime = 0;
+      lastClickNodeId = '';
+    } else {
+      // Single click - select
+      if (node.type === 'custom') {
+        onNodeSelect?.(node.id);
+      }
+      lastClickTime = now;
+      lastClickNodeId = node.id;
+    }
+  }
+
+  function handlePaneClick() {
+    // Don't remove picker if it was just created (same event cycle)
+    if (pickerJustCreated) {
+      pickerJustCreated = false;
+      return;
+    }
+
+    onNodeSelect?.(null);
+    // Remove any picker nodes and their edges
+    const pickerNodes = nodes.filter(n => n.type === 'picker');
+    if (pickerNodes.length > 0) {
+      const pickerIds = new Set(pickerNodes.map(n => n.id));
+      nodes = nodes.filter(n => n.type !== 'picker');
+      edges = edges.filter(e => !pickerIds.has(e.target));
+    }
+  }
+
+  const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
+    // Only create picker when dropped on empty space (not a valid connection)
+    if (connectionState.isValid) return;
+
+    const fromNodeId = connectionState.fromNode?.id;
+    if (!fromNodeId) return;
+
+    const sourceNode = nodes.find(n => n.id === fromNodeId);
+    if (!sourceNode || sourceNode.type !== 'custom') return;
+
+    const transforms = getAvailableTransforms(sourceNode.data as NodeData);
+    if (transforms.length === 0) return;
+
+    // Get drop position
+    const { clientX, clientY } =
+      'changedTouches' in event ? event.changedTouches[0] : event;
+
+    const position = screenToFlowPosition({ x: clientX, y: clientY });
+
+    // Create picker node at drop position
+    const pickerId = `picker-${Date.now()}`;
+
+    const pickerNode: Node<PickerNodeData> = {
+      id: pickerId,
+      type: 'picker',
+      position,
+      origin: [0.5, 0.5] as [number, number],
+      data: {
+        sourceNodeId: fromNodeId,
+        transforms,
+        onSelect: handlePickerSelect,
+        onCancel: handlePickerCancel,
+      },
+    };
+
+    // Create temporary edge to picker
+    const pickerEdgeId = `e-${fromNodeId}-${pickerId}`;
+    const pickerEdge: Edge = {
+      id: pickerEdgeId,
+      source: fromNodeId,
+      target: pickerId,
+      style: 'stroke-dasharray: 5 5;',
+      animated: true,
+    };
+
+    nodes = [...nodes, pickerNode];
+    edges = [...edges, pickerEdge];
+    pickerJustCreated = true;
+
+    // Reset flag after a short delay
+    setTimeout(() => {
+      pickerJustCreated = false;
+    }, 100);
+  };
+
+  function handlePickerSelect(pickerId: string, transform: TransformDefinition) {
+    const pickerNode = nodes.find(n => n.id === pickerId);
+    if (!pickerNode || pickerNode.type !== 'picker') return;
+
+    const pickerData = pickerNode.data as PickerNodeData;
+    const sourceNode = nodes.find(n => n.id === pickerData.sourceNodeId);
+    if (!sourceNode) {
+      nodes = nodes.filter(n => n.id !== pickerId);
+      edges = edges.filter(e => e.target !== pickerId);
+      return;
+    }
+
+    const result = executeTransform(transform.type, sourceNode.data as NodeData);
+    if (!result) {
+      nodes = nodes.filter(n => n.id !== pickerId);
+      edges = edges.filter(e => e.target !== pickerId);
+      return;
+    }
+
+    // Create result node at picker position
+    const newNode: Node<NodeData> = {
+      id: result.outputData.id,
+      type: 'custom',
+      position: pickerNode.position,
+      data: result.outputData,
+    };
+
+    // Create final edge (replacing the picker edge)
+    const newEdge: Edge = {
+      id: `e-${sourceNode.id}-${newNode.id}`,
+      source: sourceNode.id,
+      target: newNode.id,
+      label: transform.label,
+      markerEnd: { type: MarkerType.ArrowClosed },
+    };
+
+    // Remove picker node and its edge, add result node and edge
+    nodes = nodes.filter(n => n.id !== pickerId);
+    edges = edges.filter(e => e.target !== pickerId);
+    nodes = [...nodes, newNode];
+    edges = [...edges, newEdge];
+    onNodeSelect?.(newNode.id);
+  }
+
+  function handlePickerCancel(pickerId: string) {
+    nodes = nodes.filter(n => n.id !== pickerId);
+    edges = edges.filter(e => e.target !== pickerId);
+  }
+</script>
+
+<SvelteFlow
+  bind:nodes
+  bind:edges
+  {nodeTypes}
+  fitView
+  onnodeclick={handleNodeClick}
+  onpaneclick={handlePaneClick}
+  onconnectend={handleConnectEnd}
+>
+  <Controls />
+  <Background />
+  <MiniMap />
+</SvelteFlow>

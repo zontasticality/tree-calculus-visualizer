@@ -1,37 +1,25 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-  import {
-    SvelteFlow,
-    Controls,
-    Background,
-    MiniMap,
-    type Node,
-    type Edge,
-    type NodeTypes,
-    MarkerType,
-  } from '@xyflow/svelte';
-  import type { OnConnectStart, OnConnectEnd } from '@xyflow/system';
+  import { SvelteFlowProvider, type Node, type Edge } from '@xyflow/svelte';
   import '@xyflow/svelte/dist/style.css';
   import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
-  import { parseProp, type ParseResult } from '$lib/parser/lezer-bridge';
+  import { parseProp } from '$lib/parser/lezer-bridge';
   import { parser } from '$lib/parser/propositional.grammar';
   import CodeMirrorEditor from '$lib/components/CodeMirrorEditor.svelte';
   import { propLanguageSupport } from '$lib/parser/prop-language';
   import { presets } from '$lib/nodes/presets';
-  import { createFormulaNode, createCNFNodeFromFormula } from '$lib/nodes/factory';
+  import { createFormulaNode } from '$lib/nodes/factory';
   import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
-  import { getAvailableTransforms, executeTransform } from '$lib/transforms/registry';
-  import type { TransformDefinition } from '$lib/transforms/types';
-  import CustomNode from '$lib/components/flow/CustomNode.svelte';
+  import FlowCanvas from '$lib/components/flow/FlowCanvas.svelte';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
   import ExpandedModal from '$lib/components/ExpandedModal.svelte';
-  import { goToStep, type AlgorithmTrace } from '$lib/transforms/trace';
+  import { goToStep } from '$lib/transforms/trace';
 
   const language = propLanguageSupport();
 
   // Flow state
-  let nodes = $state<Node<NodeData>[]>([]);
+  let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
   let selectedNodeId = $state<string | null>(null);
   let expandedNodeId = $state<string | null>(null);
@@ -41,46 +29,37 @@
   let activePreset = $state<string | null>('Simple Chain');
   let parseError = $state<string | null>(null);
 
-  // Transform menu state
-  let showTransformMenu = $state(false);
-  let transformMenuPos = $state({ x: 0, y: 0 });
-  let transformSourceNodeId = $state<string | null>(null);
-  let availableTransforms = $state<TransformDefinition[]>([]);
+  // Derived state - only select custom nodes
+  const selectedNode = $derived(
+    nodes.find(n => n.id === selectedNodeId && n.type === 'custom') as Node<NodeData> | undefined
+  );
+  const expandedNode = $derived(
+    nodes.find(n => n.id === expandedNodeId && n.type === 'custom') as Node<NodeData> | undefined
+  );
 
-  // Node type mapping for SvelteFlow
-  const nodeTypes: NodeTypes = {
-    custom: CustomNode as any,
-  };
-
-  // Derived state
-  const selectedNode = $derived(nodes.find(n => n.id === selectedNodeId));
-  const expandedNode = $derived(nodes.find(n => n.id === expandedNodeId));
-
-  // Callbacks to pass through node data
+  // Callbacks for node data updates
   function handleViewChange(nodeId: string, view: ViewType) {
     nodes = nodes.map(n => {
-      if (n.id === nodeId) {
+      if (n.id === nodeId && n.type === 'custom') {
         return {
           ...n,
-          data: { ...n.data, activeView: view } as NodeData,
+          data: { ...(n.data as NodeData), activeView: view },
         };
       }
       return n;
     });
   }
 
-  function handleExpand(nodeId: string) {
-    expandedNodeId = nodeId;
-  }
-
   function handleTraceStep(nodeId: string, stepIndex: number) {
     nodes = nodes.map(n => {
-      if (n.id === nodeId && n.data.kind === 'cnf' && n.data.trace) {
+      if (n.type !== 'custom') return n;
+      const data = n.data as NodeData;
+      if (n.id === nodeId && data.kind === 'cnf' && data.trace) {
         return {
           ...n,
           data: {
-            ...n.data,
-            trace: goToStep(n.data.trace, stepIndex),
+            ...data,
+            trace: goToStep(data.trace, stepIndex),
           } as CNFNodeData,
         };
       }
@@ -93,7 +72,7 @@
     return {
       ...data,
       onViewChange: handleViewChange,
-      onExpand: handleExpand,
+      onExpand: (id: string) => { expandedNodeId = id; },
       ...(data.kind === 'cnf' ? { onTraceStep: handleTraceStep } : {}),
     } as NodeData;
   }
@@ -121,12 +100,9 @@
 
     parseError = null;
 
-    // Create formula node
     const formulaData = createFormulaNode(result.value, input, activePreset ?? 'Formula');
-
-    // Position new node
-    const x = 100 + nodes.length * 50;
-    const y = 100 + nodes.length * 30;
+    const x = 100 + nodes.filter(n => n.type === 'custom').length * 50;
+    const y = 100 + nodes.filter(n => n.type === 'custom').length * 30;
 
     const newNode: Node<NodeData> = {
       id: formulaData.id,
@@ -139,102 +115,12 @@
     selectedNodeId = newNode.id;
   }
 
-  // Double-click detection for node expansion
-  let lastClickTime = 0;
-  let lastClickNodeId = '';
-
-  function handleNodeClick({ node }: { node: Node; event: MouseEvent | TouchEvent }) {
-    const now = Date.now();
-    if (node.id === lastClickNodeId && now - lastClickTime < 300) {
-      // Double click detected
-      expandedNodeId = node.id;
-      lastClickTime = 0;
-      lastClickNodeId = '';
-    } else {
-      // Single click
-      selectedNodeId = node.id;
-      lastClickTime = now;
-      lastClickNodeId = node.id;
-    }
+  function handleNodeSelect(nodeId: string | null) {
+    selectedNodeId = nodeId;
   }
 
-  function handlePaneClick() {
-    selectedNodeId = null;
-    showTransformMenu = false;
-  }
-
-  const handleConnectStart: OnConnectStart = (event, params) => {
-    // Only track when dragging from source (right) handle
-    if (params.handleType === 'source' && params.nodeId) {
-      transformSourceNodeId = params.nodeId;
-    }
-  };
-
-  const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
-    // Always show transform menu when connection drag ends (from source handle)
-    if (!transformSourceNodeId) return;
-
-    const sourceNode = nodes.find(n => n.id === transformSourceNodeId);
-    if (!sourceNode) {
-      transformSourceNodeId = null;
-      return;
-    }
-
-    // Get available transforms for this node
-    const transforms = getAvailableTransforms(sourceNode.data);
-    if (transforms.length === 0) {
-      transformSourceNodeId = null;
-      return;
-    }
-
-    // Show transform menu at drop position
-    const clientX = 'clientX' in event ? event.clientX : event.changedTouches[0].clientX;
-    const clientY = 'clientY' in event ? event.clientY : event.changedTouches[0].clientY;
-
-    availableTransforms = transforms;
-    transformMenuPos = { x: clientX, y: clientY };
-    showTransformMenu = true;
-  };
-
-  function applyTransform(transform: TransformDefinition) {
-    if (!transformSourceNodeId) return;
-
-    const sourceNode = nodes.find(n => n.id === transformSourceNodeId);
-    if (!sourceNode) return;
-
-    const result = executeTransform(transform.type, sourceNode.data);
-    if (!result) return;
-
-    // Position new node to the right of source
-    const x = sourceNode.position.x + 350;
-    const y = sourceNode.position.y;
-
-    const newNode: Node<NodeData> = {
-      id: result.outputData.id,
-      type: 'custom',
-      position: { x, y },
-      data: injectCallbacks(result.outputData),
-    };
-
-    // Create edge from source to new node
-    const newEdge: Edge = {
-      id: `e-${sourceNode.id}-${newNode.id}`,
-      source: sourceNode.id,
-      target: newNode.id,
-      label: transform.label,
-      markerEnd: { type: MarkerType.ArrowClosed },
-    };
-
-    nodes = [...nodes, newNode];
-    edges = [...edges, newEdge];
-    selectedNodeId = newNode.id;
-    showTransformMenu = false;
-    transformSourceNodeId = null;
-  }
-
-  function closeTransformMenu() {
-    showTransformMenu = false;
-    transformSourceNodeId = null;
+  function handleNodeExpand(nodeId: string) {
+    expandedNodeId = nodeId;
   }
 
   function closeModal() {
@@ -255,7 +141,9 @@
       }
     }
     if (e.key === 'Escape') {
-      closeTransformMenu();
+      // Remove any picker nodes
+      nodes = nodes.filter(n => n.type !== 'picker');
+      expandedNodeId = null;
     }
   }
 </script>
@@ -302,36 +190,14 @@
       <!-- Canvas -->
       <Pane defaultSize={75} minSize={50}>
         <div class="canvas-wrapper">
-          <SvelteFlow
-            {nodes}
-            {edges}
-            {nodeTypes}
-            fitView
-            onnodeclick={handleNodeClick}
-            onpaneclick={handlePaneClick}
-            onconnectstart={handleConnectStart}
-            onconnectend={handleConnectEnd}
-          >
-            <Controls />
-            <Background />
-            <MiniMap />
-          </SvelteFlow>
-
-          {#if showTransformMenu}
-            <div
-              class="transform-menu"
-              style="left: {transformMenuPos.x}px; top: {transformMenuPos.y}px;"
-            >
-              <div class="menu-header">Transform</div>
-              {#each availableTransforms as transform}
-                <button class="menu-item" onclick={() => applyTransform(transform)}>
-                  {transform.label}
-                  <span class="menu-desc">{transform.description}</span>
-                </button>
-              {/each}
-              <button class="menu-item cancel" onclick={closeTransformMenu}>Cancel</button>
-            </div>
-          {/if}
+          <SvelteFlowProvider>
+            <FlowCanvas
+              bind:nodes
+              bind:edges
+              onNodeSelect={handleNodeSelect}
+              onNodeExpand={handleNodeExpand}
+            />
+          </SvelteFlowProvider>
         </div>
       </Pane>
 
@@ -515,56 +381,6 @@
     height: 100%;
     position: relative;
     background: #f5f5f5;
-  }
-
-  .transform-menu {
-    position: fixed;
-    z-index: 100;
-    background: #fff;
-    border: 1px solid #ccc;
-    border-radius: 8px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-    min-width: 180px;
-    overflow: hidden;
-  }
-
-  .menu-header {
-    padding: 0.5rem 0.75rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: #888;
-    text-transform: uppercase;
-    border-bottom: 1px solid #eee;
-  }
-
-  .menu-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    width: 100%;
-    padding: 0.5rem 0.75rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-    font-size: 0.9rem;
-    color: #333;
-    transition: background 0.1s;
-  }
-
-  .menu-item:hover {
-    background: #f5f5f5;
-  }
-
-  .menu-item.cancel {
-    border-top: 1px solid #eee;
-    color: #888;
-  }
-
-  .menu-desc {
-    font-size: 0.75rem;
-    color: #888;
-    margin-top: 0.15rem;
   }
 
   /* Properties panel */
