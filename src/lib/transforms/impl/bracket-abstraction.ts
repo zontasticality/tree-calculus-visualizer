@@ -209,7 +209,7 @@ export function formulaToCombinator(formula: Prop): BracketAbstractionResult {
 
   // Check if formula uses only implications (implicational fragment)
   if (!isImplicational(formula)) {
-    trace = addStep(trace, `Formula uses non-implicational connectives`, {
+    trace = addStep(trace, `Only the implicational fragment is supported (formulas using only variables, true, and →). Connectives like ∧, ∨, ¬, ↔ cannot be converted to SKI proof terms.`, {
       currentFormula: formula,
       currentTerm: null,
       context: new Map(),

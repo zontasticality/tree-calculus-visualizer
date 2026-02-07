@@ -27,14 +27,12 @@
     focusedNodeId = null as string | null,
     onNodeSelect,
     onNodeExpand,
-    onInjectCallbacks,
   }: {
     nodes: Node[];
     edges: Edge[];
     focusedNodeId?: string | null;
     onNodeSelect?: (nodeId: string | null) => void;
     onNodeExpand?: (nodeId: string) => void;
-    onInjectCallbacks?: (data: NodeData) => NodeData;
   } = $props();
 
   // Picker node data type
@@ -53,39 +51,31 @@
   // Get SvelteFlow utilities
   const { screenToFlowPosition, fitView } = useSvelteFlow();
 
-  // Track when picker was just created to prevent immediate removal
-  let pickerJustCreated = false;
+  // Set of picker node IDs that should not be dismissed on next pane click
+  let recentPickerIds = new Set<string>();
 
-  // Double-click detection
+  // Double-click detection (SvelteFlow doesn't expose a node dblclick event)
   let lastClickTime = 0;
   let lastClickNodeId = '';
 
-  function handleNodeClick({ node, event }: { node: Node; event: MouseEvent | TouchEvent }) {
+  function handleNodeClick({ node }: { node: Node; event: MouseEvent | TouchEvent }) {
+    if (node.type !== 'custom') return;
+
     const now = Date.now();
     if (node.id === lastClickNodeId && now - lastClickTime < 300) {
       // Double click - expand
-      if (node.type === 'custom') {
-        onNodeExpand?.(node.id);
-      }
+      onNodeExpand?.(node.id);
       lastClickTime = 0;
       lastClickNodeId = '';
     } else {
       // Single click - select
-      if (node.type === 'custom') {
-        onNodeSelect?.(node.id);
-      }
+      onNodeSelect?.(node.id);
       lastClickTime = now;
       lastClickNodeId = node.id;
     }
   }
 
   function handlePaneClick() {
-    // Don't remove picker if it was just created (same event cycle)
-    if (pickerJustCreated) {
-      pickerJustCreated = false;
-      return;
-    }
-
     // If focused, unfocus instead of normal pane click behavior
     if (focusedNodeId) {
       onNodeExpand?.(focusedNodeId);
@@ -93,11 +83,12 @@
     }
 
     onNodeSelect?.(null);
-    // Remove any picker nodes and their edges
-    const pickerNodes = nodes.filter(n => n.type === 'picker');
+    // Remove any picker nodes and their edges (except recently created ones)
+    const pickerNodes = nodes.filter(n => n.type === 'picker' && !recentPickerIds.has(n.id));
+    recentPickerIds.clear();
     if (pickerNodes.length > 0) {
       const pickerIds = new Set(pickerNodes.map(n => n.id));
-      nodes = nodes.filter(n => n.type !== 'picker');
+      nodes = nodes.filter(n => !pickerIds.has(n.id));
       edges = edges.filter(e => !pickerIds.has(e.target));
     }
   }
@@ -184,12 +175,8 @@
 
     nodes = [...nodes, pickerNode];
     edges = [...edges, pickerEdge];
-    pickerJustCreated = true;
-
-    // Reset flag after a short delay
-    setTimeout(() => {
-      pickerJustCreated = false;
-    }, 100);
+    // Guard this picker from being dismissed by the pane click that follows connectend
+    recentPickerIds.add(pickerId);
   };
 
   function handlePickerSelect(pickerId: string, transform: TransformDefinition) {
@@ -211,15 +198,12 @@
       return;
     }
 
-    // Inject callbacks into result data
-    const outputData = onInjectCallbacks?.(result.outputData) ?? result.outputData;
-
     // Create result node at picker position
     const newNode: Node<NodeData> = {
-      id: outputData.id,
+      id: result.outputData.id,
       type: 'custom',
       position: pickerNode.position,
-      data: outputData,
+      data: result.outputData,
     };
 
     // Create final edge (replacing the picker edge)

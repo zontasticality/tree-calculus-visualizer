@@ -27,12 +27,13 @@
         class:active={activeView === view.id}
         onclick={() => onViewChange(view.id)}
         title={view.label}
+        aria-label={view.label}
       >
         <span class="tab-icon">{view.icon}</span>
       </button>
     {/each}
   </div>
-  <button class="expand-btn" onclick={onExpand} title={focused ? 'Collapse' : 'Expand'}>
+  <button class="expand-btn" onclick={onExpand} title={focused ? 'Collapse' : 'Expand'} aria-label={focused ? 'Collapse' : 'Expand'} aria-expanded={focused}>
     {focused ? '⤡' : '⤢'}
   </button>
 </div>

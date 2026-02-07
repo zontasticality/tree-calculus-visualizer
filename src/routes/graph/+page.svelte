@@ -12,8 +12,9 @@
   import { createFormulaNode } from '$lib/nodes/factory';
   import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
   import FlowCanvas from '$lib/components/flow/FlowCanvas.svelte';
+  import { setNodeCallbacks } from '$lib/components/flow/context';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
-  import { goToStep } from '$lib/transforms/trace';
+  import { goToStep, type AlgorithmTrace } from '$lib/transforms/trace';
 
   const language = propLanguageSupport();
 
@@ -50,29 +51,26 @@
     nodes = nodes.map(n => {
       if (n.type !== 'custom') return n;
       const data = n.data as NodeData;
-      if (n.id === nodeId && data.kind === 'cnf' && data.trace) {
+      if (n.id === nodeId && (data.kind === 'cnf' || data.kind === 'combinator') && data.trace) {
         return {
           ...n,
           data: {
             ...data,
-            trace: goToStep(data.trace, stepIndex),
-          } as CNFNodeData,
+            // goToStep only changes currentStepIndex, safe to use with unknown
+            trace: goToStep(data.trace as AlgorithmTrace<unknown>, stepIndex),
+          },
         };
       }
       return n;
     });
   }
 
-  // Inject callbacks into node data
-  function injectCallbacks(data: NodeData): NodeData {
-    return {
-      ...data,
-      onViewChange: handleViewChange,
-      onExpand: handleNodeExpand,
-      ...(data.kind === 'cnf' ? { onTraceStep: handleTraceStep } : {}),
-      ...(data.kind === 'combinator' ? { onTraceStep: handleTraceStep } : {}),
-    } as NodeData;
-  }
+  // Provide callbacks via Svelte context (accessible by CustomNode)
+  setNodeCallbacks({
+    onViewChange: handleViewChange,
+    onExpand: handleNodeExpand,
+    onTraceStep: handleTraceStep,
+  });
 
   function handleInput(value: string) {
     input = value;
@@ -105,7 +103,7 @@
       id: formulaData.id,
       type: 'custom',
       position: { x, y },
-      data: injectCallbacks(formulaData),
+      data: formulaData,
     };
 
     nodes = [...nodes, newNode];
@@ -228,7 +226,6 @@
               {focusedNodeId}
               onNodeSelect={handleNodeSelect}
               onNodeExpand={handleNodeExpand}
-              onInjectCallbacks={injectCallbacks}
             />
           </SvelteFlowProvider>
         </div>

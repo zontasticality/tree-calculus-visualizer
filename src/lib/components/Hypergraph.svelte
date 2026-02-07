@@ -42,13 +42,11 @@
       return;
     }
 
-    // Clone data for d3 mutation
+    // Clone data for d3 mutation (D3 will replace string IDs with node object refs)
     const nodes: (GraphNode & SimulationNodeDatum)[] = data.nodes.map(n => ({ ...n }));
-    const edges: (GraphEdge & SimulationLinkDatum<GraphNode & SimulationNodeDatum>)[] = data.edges.map(e => ({
+    const edges = data.edges.map(e => ({
       ...e,
-      source: e.source as any,
-      target: e.target as any,
-    }));
+    })) as (GraphEdge & SimulationLinkDatum<GraphNode & SimulationNodeDatum>)[];
 
     simNodes = nodes;
     simEdges = edges;
@@ -57,7 +55,7 @@
     const h = containerHeight;
 
     simulation = forceSimulation(nodes)
-      .force('link', forceLink(edges).id((d: any) => d.id).distance(80))
+      .force('link', forceLink(edges).id((d) => (d as GraphNode).id).distance(80))
       .force('charge', forceManyBody().strength(-200))
       .force('center', forceCenter(w / 2, h / 2))
       .force('collide', forceCollide(30))
@@ -80,10 +78,14 @@
     simulation?.stop();
   });
 
-  function edgeSourceX(e: any): number { return e.source?.x ?? 0; }
-  function edgeSourceY(e: any): number { return e.source?.y ?? 0; }
-  function edgeTargetX(e: any): number { return e.target?.x ?? 0; }
-  function edgeTargetY(e: any): number { return e.target?.y ?? 0; }
+  // D3 replaces string source/target with node object references after simulation starts
+  function resolvedNode(ref: string | SimulationNodeDatum): SimulationNodeDatum | null {
+    return typeof ref === 'object' ? ref : null;
+  }
+  function edgeSourceX(e: typeof simEdges[number]): number { return resolvedNode(e.source)?.x ?? 0; }
+  function edgeSourceY(e: typeof simEdges[number]): number { return resolvedNode(e.source)?.y ?? 0; }
+  function edgeTargetX(e: typeof simEdges[number]): number { return resolvedNode(e.target)?.x ?? 0; }
+  function edgeTargetY(e: typeof simEdges[number]): number { return resolvedNode(e.target)?.y ?? 0; }
 </script>
 
 <div class="graph-container" bind:clientWidth={containerWidth} bind:clientHeight={containerHeight}>

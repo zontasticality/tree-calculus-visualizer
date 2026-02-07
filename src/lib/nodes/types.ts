@@ -15,11 +15,6 @@ export type CombinatorView = 'term' | 'reduction' | 'type-derivation';
 
 export type ViewType = FormulaView | CNFView | CombinatorView;
 
-// Callback types for node interactions
-export type ViewChangeCallback = (nodeId: string, view: ViewType) => void;
-export type ExpandCallback = (nodeId: string) => void;
-export type TraceStepCallback = (nodeId: string, stepIndex: number) => void;
-
 // Base node data shared by all nodes
 // We use index signature to satisfy SvelteFlow's Record<string, unknown> requirement
 interface BaseNodeData {
@@ -28,9 +23,6 @@ interface BaseNodeData {
   label: string;
   expanded?: boolean;
   focused?: boolean;
-  // Callbacks passed through data for SvelteFlow
-  onViewChange?: ViewChangeCallback;
-  onExpand?: ExpandCallback;
 }
 
 // Formula node: holds a propositional logic formula
@@ -41,14 +33,17 @@ export interface FormulaNodeData extends BaseNodeData {
   inputText: string; // Original input text for editing
 }
 
+// Solver type discriminator for CNF traces
+export type CNFSolverType = 'hornsat' | 'resolution' | 'dpll' | '2sat';
+
 // CNF node: holds a CNF formula (can be Horn or general CNF)
 export interface CNFNodeData extends BaseNodeData {
   kind: 'cnf';
   cnf: CNF;
   hornFormula?: HornFormula; // Present if CNF is Horn
   activeView: CNFView;
+  solverType?: CNFSolverType;
   trace?: AlgorithmTrace<HornSATState | ResolutionState | DPLLState | TwoSATState>; // For animated solving
-  onTraceStep?: TraceStepCallback;
 }
 
 // Resolution solver state for animation
@@ -65,7 +60,7 @@ export interface ResolutionState {
 export interface DPLLState {
   clauses: Clause[];
   assignment: Map<string, boolean>;
-  decisionStack: { variable: string; value: boolean; level: number }[];
+  decisionStack: { variable: string; value: boolean; level: number; isDecision: boolean }[];
   unitPropagations: string[];
   conflict: boolean;
   satisfiable: boolean | null;
@@ -105,7 +100,6 @@ export interface CombinatorNodeData extends BaseNodeData {
   term: CombTerm;
   activeView: CombinatorView;
   trace?: AlgorithmTrace<CombinatorReductionState>;
-  onTraceStep?: TraceStepCallback;
 }
 
 // Discriminated union of all node data types

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { NodeData } from '$lib/nodes/types';
+  import type { NodeData, HornSATState, ResolutionState, DPLLState, TwoSATState } from '$lib/nodes/types';
+  import type { AlgorithmTrace } from '$lib/transforms/trace';
   import LatexView from '$lib/views/formula/LatexView.svelte';
   import AstTreeView from '$lib/views/formula/AstTreeView.svelte';
   import TypeView from '$lib/views/formula/TypeView.svelte';
@@ -14,6 +15,11 @@
   import CombTypeDerivationView from '$lib/views/combinator/TypeDerivationView.svelte';
 
   let { data, compact = true }: { data: NodeData; compact?: boolean } = $props();
+
+  // Type-safe trace accessors for CNF views (narrows the union based on solver type)
+  function traceAs<T>(trace: unknown): AlgorithmTrace<T> | undefined {
+    return trace as AlgorithmTrace<T> | undefined;
+  }
 </script>
 
 <div class="view-container">
@@ -32,31 +38,31 @@
       <ClauseListView
         cnf={data.cnf}
         hornFormula={data.hornFormula}
-        trace={data.trace}
+        trace={traceAs<HornSATState>(data.trace)}
         {compact}
       />
     {:else if data.activeView === 'factor-graph'}
       <FactorGraphView
         hornFormula={data.hornFormula}
-        trace={data.trace}
+        trace={traceAs<HornSATState>(data.trace)}
         {compact}
       />
     {:else if data.activeView === 'resolution-dag'}
       <ResolutionDAGView
         cnf={data.cnf}
-        trace={data.trace}
+        trace={traceAs<ResolutionState>(data.trace)}
         {compact}
       />
     {:else if data.activeView === 'assignment'}
       <AssignmentView
         cnf={data.cnf}
-        trace={data.trace}
+        trace={traceAs<DPLLState>(data.trace)}
         {compact}
       />
     {:else if data.activeView === 'implication-graph'}
       <ImplicationGraphView
         cnf={data.cnf}
-        trace={data.trace}
+        trace={traceAs<TwoSATState>(data.trace)}
         {compact}
       />
     {/if}

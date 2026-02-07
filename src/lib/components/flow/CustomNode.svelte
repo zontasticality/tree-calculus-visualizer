@@ -4,6 +4,7 @@
   import NodeHeader from './NodeHeader.svelte';
   import ViewContainer from './ViewContainer.svelte';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
+  import { getNodeCallbacks } from './context';
 
   let {
     id,
@@ -15,17 +16,19 @@
     selected?: boolean;
   } = $props();
 
+  const callbacks = getNodeCallbacks();
+
   const isFocused = $derived(data.focused ?? false);
   const hasTrace = $derived(
     (data.kind === 'cnf' || data.kind === 'combinator') && !!data.trace
   );
 
   function handleViewChange(view: ViewType) {
-    data.onViewChange?.(id, view);
+    callbacks.onViewChange(id, view);
   }
 
   function handleExpand() {
-    data.onExpand?.(id);
+    callbacks.onExpand(id);
   }
 </script>
 
@@ -48,11 +51,7 @@
     <div class="node-footer">
       <TraceScrubber
         trace={data.trace}
-        onStep={(i) => {
-          if (data.kind === 'cnf' || data.kind === 'combinator') {
-            data.onTraceStep?.(id, i);
-          }
-        }}
+        onStep={(i) => callbacks.onTraceStep(id, i)}
       />
     </div>
   {/if}

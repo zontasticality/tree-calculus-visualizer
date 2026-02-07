@@ -3,6 +3,7 @@
 import type { NodeData, CNFNodeData, CombinatorNodeData } from '$lib/nodes/types';
 import type { TransformDefinition, TransformResult } from './types';
 import { isHornFormula, isCNF } from '$lib/ast/horn';
+import { reduceToNormalForm, isNormalForm } from '$lib/ast/combinator';
 import { solveHornSATWithTrace } from './impl/hornsat';
 import { tseitinTransform } from './impl/tseitin';
 import { solveWithResolution } from './impl/resolution';
@@ -98,6 +99,7 @@ const hornSATTransform: TransformDefinition = {
         ...data,
         id: `hornsat-${Date.now()}`,
         label: result.satisfiable ? 'SAT' : 'UNSAT',
+        solverType: 'hornsat' as const,
         trace: result.trace,
       },
       trace: result.trace,
@@ -124,6 +126,7 @@ const resolutionTransform: TransformDefinition = {
         ...data,
         id: `resolution-${Date.now()}`,
         label: result.satisfiable ? 'SAT' : 'UNSAT',
+        solverType: 'resolution' as const,
         trace: result.trace,
         activeView: 'resolution-dag',
       },
@@ -151,6 +154,7 @@ const dpllTransform: TransformDefinition = {
         ...data,
         id: `dpll-${Date.now()}`,
         label: result.satisfiable ? 'SAT' : 'UNSAT',
+        solverType: 'dpll' as const,
         trace: result.trace,
         activeView: 'assignment',
       },
@@ -174,12 +178,14 @@ const bracketAbstractionTransform: TransformDefinition = {
     const result = formulaToCombinator(data.formula);
 
     if (!result.term) {
-      // Formula is not provable - still return a result but mark it
+      // Formula is not provable or uses unsupported connectives
+      const lastStep = result.trace.steps[result.trace.steps.length - 1];
+      const isFragmentError = lastStep?.state?.step === 'error';
       return {
         outputData: {
           id: `combinator-${Date.now()}`,
           kind: 'combinator',
-          label: 'Not Provable',
+          label: isFragmentError ? 'Unsupported' : 'Not Provable',
           term: { kind: 'I' }, // Placeholder
           activeView: 'term',
         },
@@ -222,10 +228,40 @@ const twoSATTransform: TransformDefinition = {
         ...data,
         id: `2sat-${Date.now()}`,
         label: result.satisfiable ? 'SAT' : 'UNSAT',
+        solverType: '2sat' as const,
         trace: result.trace,
         activeView: 'implication-graph',
       },
       trace: result.trace,
+    };
+  },
+};
+
+// Combinator reduction
+const reduceTransform: TransformDefinition = {
+  type: 'reduce',
+  label: 'Reduce',
+  description: 'Reduce combinator term to normal form',
+  inputKind: 'combinator',
+  outputKind: 'combinator',
+  mode: 'discrete',
+  isApplicable: (data) => {
+    if (data.kind !== 'combinator') return false;
+    return !isNormalForm(data.term);
+  },
+  execute: (data): TransformResult<CombinatorNodeData> | undefined => {
+    if (data.kind !== 'combinator') return undefined;
+
+    const { result, steps } = reduceToNormalForm(data.term, 200);
+
+    return {
+      outputData: {
+        id: `reduced-${Date.now()}`,
+        kind: 'combinator',
+        label: `Normal Form (${steps.length} steps)`,
+        term: result,
+        activeView: 'term',
+      },
     };
   },
 };
@@ -239,6 +275,7 @@ const allTransforms: TransformDefinition[] = [
   dpllTransform,
   twoSATTransform,
   bracketAbstractionTransform,
+  reduceTransform,
 ];
 
 // Get transforms available for a specific node

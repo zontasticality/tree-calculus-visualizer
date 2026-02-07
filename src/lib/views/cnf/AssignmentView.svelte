@@ -131,7 +131,7 @@
         </div>
       </div>
 
-      {#if currentState?.satisfiable !== null}
+      {#if currentState && currentState.satisfiable !== null}
         <div class="result" class:sat={currentState.satisfiable} class:unsat={!currentState.satisfiable}>
           {currentState.satisfiable ? 'SATISFIABLE' : 'UNSATISFIABLE'}
         </div>

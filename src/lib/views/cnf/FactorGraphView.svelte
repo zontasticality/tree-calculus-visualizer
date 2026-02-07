@@ -55,13 +55,11 @@
 
     const graphData = hornToGraph(hornFormula);
 
-    // Clone data for d3 mutation
+    // Clone data for d3 mutation (D3 will replace string IDs with node object refs)
     const nodes: (GraphNode & SimulationNodeDatum)[] = graphData.nodes.map(n => ({ ...n }));
-    const edges: (GraphEdge & SimulationLinkDatum<GraphNode & SimulationNodeDatum>)[] = graphData.edges.map(e => ({
+    const edges = graphData.edges.map(e => ({
       ...e,
-      source: e.source as any,
-      target: e.target as any,
-    }));
+    })) as (GraphEdge & SimulationLinkDatum<GraphNode & SimulationNodeDatum>)[];
 
     simNodes = nodes;
     simEdges = edges;
@@ -70,7 +68,7 @@
     const h = containerHeight;
 
     simulation = forceSimulation(nodes)
-      .force('link', forceLink(edges).id((d: any) => d.id).distance(compact ? 40 : 60))
+      .force('link', forceLink(edges).id((d) => (d as GraphNode).id).distance(compact ? 40 : 60))
       .force('charge', forceManyBody().strength(compact ? -100 : -150))
       .force('center', forceCenter(w / 2, h / 2))
       .force('collide', forceCollide(compact ? 15 : 20))
@@ -89,18 +87,17 @@
 
     const satisfied = step.state.satisfied;
 
+    // Resolve D3 link endpoint to its node ID
+    function resolveId(ref: string | SimulationNodeDatum): string {
+      return typeof ref === 'string' ? ref : (ref as GraphNode & SimulationNodeDatum).id;
+    }
+
     for (const node of simNodes) {
       if (node.kind === 'variable') {
         node.state = satisfied.has(node.id) ? 'satisfied' : 'neutral';
       } else if (node.kind === 'junction') {
-        const incoming = simEdges.filter(e => {
-          const targetId = typeof e.target === 'string' ? e.target : (e.target as any).id;
-          return targetId === node.id;
-        });
-        const allSatisfied = incoming.every(e => {
-          const sourceId = typeof e.source === 'string' ? e.source : (e.source as any).id;
-          return satisfied.has(sourceId);
-        });
+        const incoming = simEdges.filter(e => resolveId(e.target) === node.id);
+        const allSatisfied = incoming.every(e => satisfied.has(resolveId(e.source)));
         node.state = allSatisfied ? 'satisfied' : 'neutral';
       } else if (node.kind === 'bottom') {
         node.state = step.state.goalReached ? 'active' : 'neutral';
@@ -108,8 +105,7 @@
     }
 
     for (const edge of simEdges) {
-      const sourceId = typeof edge.source === 'string' ? edge.source : (edge.source as any).id;
-      edge.state = satisfied.has(sourceId) ? 'satisfied' : 'neutral';
+      edge.state = satisfied.has(resolveId(edge.source)) ? 'satisfied' : 'neutral';
     }
 
     // Trigger reactivity
@@ -129,10 +125,14 @@
     simulation?.stop();
   });
 
-  function edgeSourceX(e: any): number { return e.source?.x ?? 0; }
-  function edgeSourceY(e: any): number { return e.source?.y ?? 0; }
-  function edgeTargetX(e: any): number { return e.target?.x ?? 0; }
-  function edgeTargetY(e: any): number { return e.target?.y ?? 0; }
+  // D3 replaces string source/target with node object references after simulation starts
+  function resolvedNode(ref: string | SimulationNodeDatum): SimulationNodeDatum | null {
+    return typeof ref === 'object' ? ref : null;
+  }
+  function edgeSourceX(e: typeof simEdges[number]): number { return resolvedNode(e.source)?.x ?? 0; }
+  function edgeSourceY(e: typeof simEdges[number]): number { return resolvedNode(e.source)?.y ?? 0; }
+  function edgeTargetX(e: typeof simEdges[number]): number { return resolvedNode(e.target)?.x ?? 0; }
+  function edgeTargetY(e: typeof simEdges[number]): number { return resolvedNode(e.target)?.y ?? 0; }
 </script>
 
 <div class="factor-graph-view" class:compact bind:clientWidth={containerWidth} bind:clientHeight={containerHeight}>

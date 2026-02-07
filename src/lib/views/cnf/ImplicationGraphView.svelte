@@ -142,7 +142,7 @@
         {/if}
       </div>
 
-      {#if currentState?.satisfiable !== null}
+      {#if currentState && currentState.satisfiable !== null}
         <div class="result" class:sat={currentState.satisfiable} class:unsat={!currentState.satisfiable}>
           {#if currentState.contradiction}
             CONTRADICTION: x and ~x in same SCC

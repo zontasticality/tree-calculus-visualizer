@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import type { AlgorithmTrace } from '$lib/transforms/trace';
   import { canStepBack, canStepForward, getCurrentStep } from '$lib/transforms/trace';
 
@@ -70,12 +71,11 @@
     stopPlaying();
   }
 
-  $effect(() => {
-    return () => {
-      if (playInterval) {
-        clearInterval(playInterval);
-      }
-    };
+  onDestroy(() => {
+    if (playInterval) {
+      clearInterval(playInterval);
+      playInterval = null;
+    }
   });
 </script>
 
@@ -97,6 +97,7 @@
       max={trace.steps.length - 1}
       value={trace.currentStepIndex}
       oninput={handleSliderInput}
+      aria-label="Algorithm trace step"
     />
     <span class="step-counter">{trace.currentStepIndex + 1}/{trace.steps.length}</span>
   </div>
