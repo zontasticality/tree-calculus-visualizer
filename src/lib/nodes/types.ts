@@ -27,6 +27,7 @@ interface BaseNodeData {
   id: string;
   label: string;
   expanded?: boolean;
+  focused?: boolean;
   // Callbacks passed through data for SvelteFlow
   onViewChange?: ViewChangeCallback;
   onExpand?: ExpandCallback;

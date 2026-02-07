@@ -5,11 +5,13 @@
   let {
     kind,
     activeView,
+    focused = false,
     onViewChange,
     onExpand,
   }: {
     kind: NodeKind;
     activeView: ViewType;
+    focused?: boolean;
     onViewChange: (view: ViewType) => void;
     onExpand: () => void;
   } = $props();
@@ -30,8 +32,8 @@
       </button>
     {/each}
   </div>
-  <button class="expand-btn" onclick={onExpand} title="Expand">
-    ⤢
+  <button class="expand-btn" onclick={onExpand} title={focused ? 'Collapse' : 'Expand'}>
+    {focused ? '⤡' : '⤢'}
   </button>
 </div>
 

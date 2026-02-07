@@ -13,7 +13,6 @@
   import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
   import FlowCanvas from '$lib/components/flow/FlowCanvas.svelte';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
-  import ExpandedModal from '$lib/components/ExpandedModal.svelte';
   import { goToStep } from '$lib/transforms/trace';
 
   const language = propLanguageSupport();
@@ -22,7 +21,7 @@
   let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
   let selectedNodeId = $state<string | null>(null);
-  let expandedNodeId = $state<string | null>(null);
+  let focusedNodeId = $state<string | null>(null);
 
   // Input state
   let input = $state('(P) & (!P | Q) & (!Q | R)');
@@ -32,9 +31,6 @@
   // Derived state - only select custom nodes
   const selectedNode = $derived(
     nodes.find(n => n.id === selectedNodeId && n.type === 'custom') as Node<NodeData> | undefined
-  );
-  const expandedNode = $derived(
-    nodes.find(n => n.id === expandedNodeId && n.type === 'custom') as Node<NodeData> | undefined
   );
 
   // Callbacks for node data updates
@@ -72,8 +68,9 @@
     return {
       ...data,
       onViewChange: handleViewChange,
-      onExpand: (id: string) => { expandedNodeId = id; },
+      onExpand: handleNodeExpand,
       ...(data.kind === 'cnf' ? { onTraceStep: handleTraceStep } : {}),
+      ...(data.kind === 'combinator' ? { onTraceStep: handleTraceStep } : {}),
     } as NodeData;
   }
 
@@ -120,17 +117,49 @@
   }
 
   function handleNodeExpand(nodeId: string) {
-    expandedNodeId = nodeId;
-  }
-
-  function closeModal() {
-    expandedNodeId = null;
+    if (focusedNodeId === nodeId) {
+      // Unfocus: clear focused flag on the node
+      nodes = nodes.map(n => {
+        if (n.id === nodeId && n.type === 'custom') {
+          return {
+            ...n,
+            data: { ...(n.data as NodeData), focused: false },
+          };
+        }
+        return n;
+      });
+      focusedNodeId = null;
+    } else {
+      // Focus: clear any previous focused node, set new one
+      nodes = nodes.map(n => {
+        if (n.type !== 'custom') return n;
+        const data = n.data as NodeData;
+        if (n.id === nodeId) {
+          return {
+            ...n,
+            data: { ...data, focused: true },
+          };
+        }
+        if (data.focused) {
+          return {
+            ...n,
+            data: { ...data, focused: false },
+          };
+        }
+        return n;
+      });
+      focusedNodeId = nodeId;
+    }
   }
 
   function deleteSelectedNode() {
     if (!selectedNodeId) return;
-    nodes = nodes.filter(n => n.id !== selectedNodeId);
-    edges = edges.filter(e => e.source !== selectedNodeId && e.target !== selectedNodeId);
+    const deletingId = selectedNodeId;
+    if (focusedNodeId === deletingId) {
+      focusedNodeId = null;
+    }
+    nodes = nodes.filter(n => n.id !== deletingId);
+    edges = edges.filter(e => e.source !== deletingId && e.target !== deletingId);
     selectedNodeId = null;
   }
 
@@ -143,7 +172,9 @@
     if (e.key === 'Escape') {
       // Remove any picker nodes
       nodes = nodes.filter(n => n.type !== 'picker');
-      expandedNodeId = null;
+      if (focusedNodeId) {
+        handleNodeExpand(focusedNodeId);
+      }
     }
   }
 </script>
@@ -194,8 +225,10 @@
             <FlowCanvas
               bind:nodes
               bind:edges
+              {focusedNodeId}
               onNodeSelect={handleNodeSelect}
               onNodeExpand={handleNodeExpand}
+              onInjectCallbacks={injectCallbacks}
             />
           </SvelteFlowProvider>
         </div>
@@ -223,7 +256,9 @@
 
               <div class="actions">
                 <button class="action-btn" onclick={deleteSelectedNode}>Delete Node</button>
-                <button class="action-btn" onclick={() => expandedNodeId = selectedNode.id}>Expand</button>
+                <button class="action-btn" onclick={() => handleNodeExpand(selectedNode.id)}>
+                  {focusedNodeId === selectedNode.id ? 'Collapse' : 'Expand'}
+                </button>
               </div>
             </div>
           {:else}
@@ -235,6 +270,7 @@
                   <li>Drag from handle → Transform</li>
                   <li>Double-click → Expand</li>
                   <li>Delete/Backspace → Remove</li>
+                  <li>ESC → Collapse / Cancel</li>
                 </ul>
               </div>
             </div>
@@ -242,15 +278,6 @@
         </div>
       </Pane>
     </PaneGroup>
-
-    {#if expandedNode}
-      <ExpandedModal
-        data={expandedNode.data}
-        onClose={closeModal}
-        onViewChange={(v) => handleViewChange(expandedNode.id, v)}
-        onTraceStep={(i) => handleTraceStep(expandedNode.id, i)}
-      />
-    {/if}
   </div>
 {/if}
 

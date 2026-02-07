@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import {
     SvelteFlow,
     Controls,
     Background,
     MiniMap,
+    Panel,
     useSvelteFlow,
     type Node,
     type Edge,
@@ -12,10 +14,9 @@
     MarkerType,
   } from '@xyflow/svelte';
 
-  import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
+  import type { NodeData } from '$lib/nodes/types';
   import type { TransformDefinition } from '$lib/transforms/types';
   import { getAvailableTransforms, executeTransform } from '$lib/transforms/registry';
-  import { goToStep } from '$lib/transforms/trace';
   import CustomNode from './CustomNode.svelte';
   import TransformPickerNode from './TransformPickerNode.svelte';
 
@@ -23,13 +24,17 @@
   let {
     nodes = $bindable<Node[]>([]),
     edges = $bindable<Edge[]>([]),
+    focusedNodeId = null as string | null,
     onNodeSelect,
     onNodeExpand,
+    onInjectCallbacks,
   }: {
     nodes: Node[];
     edges: Edge[];
+    focusedNodeId?: string | null;
     onNodeSelect?: (nodeId: string | null) => void;
     onNodeExpand?: (nodeId: string) => void;
+    onInjectCallbacks?: (data: NodeData) => NodeData;
   } = $props();
 
   // Picker node data type
@@ -46,7 +51,7 @@
   };
 
   // Get SvelteFlow utilities
-  const { screenToFlowPosition } = useSvelteFlow();
+  const { screenToFlowPosition, fitView } = useSvelteFlow();
 
   // Track when picker was just created to prevent immediate removal
   let pickerJustCreated = false;
@@ -81,6 +86,12 @@
       return;
     }
 
+    // If focused, unfocus instead of normal pane click behavior
+    if (focusedNodeId) {
+      onNodeExpand?.(focusedNodeId);
+      return;
+    }
+
     onNodeSelect?.(null);
     // Remove any picker nodes and their edges
     const pickerNodes = nodes.filter(n => n.type === 'picker');
@@ -90,6 +101,41 @@
       edges = edges.filter(e => !pickerIds.has(e.target));
     }
   }
+
+  // Track previous focused ID so we can detect actual transitions
+  let prevFocusedId: string | null = null;
+
+  // Watch focusedNodeId to zoom in/out
+  $effect(() => {
+    const nodeId = focusedNodeId;
+
+    // Skip if nothing changed
+    if (nodeId === prevFocusedId) return;
+    const wasFocused = prevFocusedId;
+    prevFocusedId = nodeId;
+
+    if (nodeId) {
+      // Focus: set explicit size on the node, then fitView to it
+      nodes = untrack(() => nodes.map(n => {
+        if (n.id === nodeId) {
+          return { ...n, width: 800, height: 600 };
+        }
+        return n;
+      }));
+      tick().then(() => {
+        fitView({ nodes: [{ id: nodeId }], padding: 0.05, duration: 400 });
+      });
+    } else if (wasFocused) {
+      // Unfocus: remove explicit width/height, then fit all
+      nodes = untrack(() => nodes.map(n => {
+        const { width, height, ...rest } = n;
+        return rest;
+      }));
+      tick().then(() => {
+        fitView({ duration: 400, padding: 0.1 });
+      });
+    }
+  });
 
   const handleConnectEnd: OnConnectEnd = (event, connectionState) => {
     // Only create picker when dropped on empty space (not a valid connection)
@@ -165,12 +211,15 @@
       return;
     }
 
+    // Inject callbacks into result data
+    const outputData = onInjectCallbacks?.(result.outputData) ?? result.outputData;
+
     // Create result node at picker position
     const newNode: Node<NodeData> = {
-      id: result.outputData.id,
+      id: outputData.id,
       type: 'custom',
       position: pickerNode.position,
-      data: result.outputData,
+      data: outputData,
     };
 
     // Create final edge (replacing the picker edge)
@@ -201,6 +250,7 @@
   bind:edges
   {nodeTypes}
   fitView
+  zoomOnDoubleClick={false}
   onnodeclick={handleNodeClick}
   onpaneclick={handlePaneClick}
   onconnectend={handleConnectEnd}
@@ -208,4 +258,30 @@
   <Controls />
   <Background />
   <MiniMap />
+  {#if focusedNodeId}
+    <Panel position="top-left">
+      <button class="back-btn" onclick={() => onNodeExpand?.(focusedNodeId!)}>
+        ← Back to overview
+      </button>
+    </Panel>
+  {/if}
 </SvelteFlow>
+
+<style>
+  .back-btn {
+    padding: 0.4rem 0.8rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: #333;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+    transition: all 0.15s;
+  }
+
+  .back-btn:hover {
+    background: #f0f0f0;
+    border-color: #999;
+  }
+</style>

@@ -3,6 +3,7 @@
   import type { NodeData, ViewType } from '$lib/nodes/types';
   import NodeHeader from './NodeHeader.svelte';
   import ViewContainer from './ViewContainer.svelte';
+  import TraceScrubber from '$lib/components/TraceScrubber.svelte';
 
   let {
     id,
@@ -14,6 +15,11 @@
     selected?: boolean;
   } = $props();
 
+  const isFocused = $derived(data.focused ?? false);
+  const hasTrace = $derived(
+    (data.kind === 'cnf' || data.kind === 'combinator') && !!data.trace
+  );
+
   function handleViewChange(view: ViewType) {
     data.onViewChange?.(id, view);
   }
@@ -23,19 +29,33 @@
   }
 </script>
 
-<div class="custom-node" class:selected>
+<div class="custom-node" class:selected class:focused={isFocused}>
   <Handle type="target" position={Position.Left} />
 
   <NodeHeader
     kind={data.kind}
     activeView={data.activeView}
+    focused={isFocused}
     onViewChange={handleViewChange}
     onExpand={handleExpand}
   />
 
   <div class="node-content">
-    <ViewContainer {data} compact={true} />
+    <ViewContainer {data} compact={!isFocused} />
   </div>
+
+  {#if isFocused && hasTrace && (data.kind === 'cnf' || data.kind === 'combinator') && data.trace}
+    <div class="node-footer">
+      <TraceScrubber
+        trace={data.trace}
+        onStep={(i) => {
+          if (data.kind === 'cnf' || data.kind === 'combinator') {
+            data.onTraceStep?.(id, i);
+          }
+        }}
+      />
+    </div>
+  {/if}
 
   <Handle type="source" position={Position.Right} />
 </div>
@@ -55,6 +75,17 @@
     overflow: visible;
   }
 
+  .custom-node.focused {
+    min-width: unset;
+    max-width: unset;
+    min-height: unset;
+    max-height: unset;
+    width: 100%;
+    height: 100%;
+    border-color: #667eea;
+    box-shadow: 0 4px 20px rgba(102, 126, 234, 0.2);
+  }
+
   .custom-node.selected {
     border-color: #667eea;
     box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.3);
@@ -66,6 +97,11 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+  }
+
+  .node-footer {
+    border-top: 1px solid #ddd;
+    padding: 0.5rem;
   }
 
   :global(.custom-node .svelte-flow__handle) {
