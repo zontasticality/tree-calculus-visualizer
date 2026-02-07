@@ -10,8 +10,9 @@
   import { propLanguageSupport } from '$lib/parser/prop-language';
   import { presets } from '$lib/nodes/presets';
   import { createFormulaNode } from '$lib/nodes/factory';
-  import type { NodeData, ViewType, CNFNodeData } from '$lib/nodes/types';
+  import type { NodeData, ViewType, TransformEdgeData } from '$lib/nodes/types';
   import FlowCanvas from '$lib/components/flow/FlowCanvas.svelte';
+  import EdgeFocusOverlay from '$lib/components/flow/EdgeFocusOverlay.svelte';
   import { setNodeCallbacks } from '$lib/components/flow/context';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
   import { goToStep, type AlgorithmTrace } from '$lib/transforms/trace';
@@ -22,7 +23,9 @@
   let nodes = $state<Node[]>([]);
   let edges = $state<Edge[]>([]);
   let selectedNodeId = $state<string | null>(null);
+  let selectedEdgeId = $state<string | null>(null);
   let focusedNodeId = $state<string | null>(null);
+  let focusedEdgeId = $state<string | null>(null);
 
   // Input state
   let input = $state('(P) & (!P | Q) & (!Q | R)');
@@ -32,6 +35,14 @@
   // Derived state - only select custom nodes
   const selectedNode = $derived(
     nodes.find(n => n.id === selectedNodeId && n.type === 'custom') as Node<NodeData> | undefined
+  );
+
+  // Derived state - selected edge
+  const selectedEdge = $derived(
+    edges.find(e => e.id === selectedEdgeId && e.type === 'transform') as Edge | undefined
+  );
+  const selectedEdgeData = $derived(
+    selectedEdge?.data as TransformEdgeData | undefined
   );
 
   // Callbacks for node data updates
@@ -48,6 +59,7 @@
   }
 
   function handleTraceStep(nodeId: string, stepIndex: number) {
+    // Update node trace
     nodes = nodes.map(n => {
       if (n.type !== 'custom') return n;
       const data = n.data as NodeData;
@@ -56,20 +68,81 @@
           ...n,
           data: {
             ...data,
-            // goToStep only changes currentStepIndex, safe to use with unknown
             trace: goToStep(data.trace as AlgorithmTrace<unknown>, stepIndex),
           },
         };
       }
       return n;
     });
+
+    // Also sync to the incoming edge if it has a trace
+    const incomingEdge = edges.find(e => e.target === nodeId && e.type === 'transform');
+    if (incomingEdge?.data?.trace) {
+      handleEdgeTraceStep(incomingEdge.id, stepIndex);
+    }
   }
 
-  // Provide callbacks via Svelte context (accessible by CustomNode)
+  function handleEdgeTraceStep(edgeId: string, stepIndex: number) {
+    edges = edges.map(e => {
+      if (e.id !== edgeId || e.type !== 'transform') return e;
+      const data = e.data as TransformEdgeData;
+      if (!data.trace) return e;
+      const updatedTrace = goToStep(data.trace, stepIndex);
+      return { ...e, data: { ...data, trace: updatedTrace } };
+    });
+
+    // Sync to target node's trace
+    const edge = edges.find(e => e.id === edgeId);
+    if (edge) {
+      nodes = nodes.map(n => {
+        if (n.id !== edge.target || n.type !== 'custom') return n;
+        const data = n.data as NodeData;
+        if ((data.kind === 'cnf' || data.kind === 'combinator') && data.trace) {
+          return {
+            ...n,
+            data: {
+              ...data,
+              trace: goToStep(data.trace as AlgorithmTrace<unknown>, stepIndex),
+            },
+          };
+        }
+        return n;
+      });
+    }
+  }
+
+  function handleEdgeSelect(edgeId: string | null) {
+    selectedEdgeId = edgeId;
+    if (edgeId) {
+      selectedNodeId = null;
+    }
+  }
+
+  // Edge focus (full-screen overlay)
+  const focusedEdge = $derived(
+    edges.find(e => e.id === focusedEdgeId && e.type === 'transform') as Edge | undefined
+  );
+  const focusedEdgeData = $derived(focusedEdge?.data as TransformEdgeData | undefined);
+  const focusedEdgeTargetNode = $derived(
+    focusedEdge ? nodes.find(n => n.id === focusedEdge.target && n.type === 'custom') as Node<NodeData> | undefined : undefined
+  );
+
+  function handleEdgeExpand(edgeId: string) {
+    if (focusedEdgeId === edgeId) {
+      focusedEdgeId = null;
+    } else {
+      focusedEdgeId = edgeId;
+    }
+  }
+
+  // Provide callbacks via Svelte context (accessible by CustomNode and TransformEdge)
   setNodeCallbacks({
     onViewChange: handleViewChange,
     onExpand: handleNodeExpand,
     onTraceStep: handleTraceStep,
+    onEdgeTraceStep: handleEdgeTraceStep,
+    onEdgeSelect: handleEdgeSelect,
+    onEdgeExpand: handleEdgeExpand,
   });
 
   function handleInput(value: string) {
@@ -112,6 +185,9 @@
 
   function handleNodeSelect(nodeId: string | null) {
     selectedNodeId = nodeId;
+    if (nodeId) {
+      selectedEdgeId = null;
+    }
   }
 
   function handleNodeExpand(nodeId: string) {
@@ -168,8 +244,13 @@
       }
     }
     if (e.key === 'Escape') {
+      if (focusedEdgeId) {
+        focusedEdgeId = null;
+        return;
+      }
       // Remove any picker nodes
       nodes = nodes.filter(n => n.type !== 'picker');
+      selectedEdgeId = null;
       if (focusedNodeId) {
         handleNodeExpand(focusedNodeId);
       }
@@ -226,8 +307,17 @@
               {focusedNodeId}
               onNodeSelect={handleNodeSelect}
               onNodeExpand={handleNodeExpand}
+              onEdgeSelect={handleEdgeSelect}
             />
           </SvelteFlowProvider>
+          {#if focusedEdgeData && focusedEdgeTargetNode && focusedEdge}
+            <EdgeFocusOverlay
+              edgeData={focusedEdgeData}
+              targetData={focusedEdgeTargetNode.data as NodeData}
+              onClose={() => focusedEdgeId = null}
+              onTraceStep={(i) => handleEdgeTraceStep(focusedEdge.id, i)}
+            />
+          {/if}
         </div>
       </Pane>
 
@@ -236,7 +326,28 @@
       <!-- Properties Panel -->
       <Pane defaultSize={25} minSize={15} collapsible>
         <div class="properties">
-          {#if selectedNode}
+          {#if selectedEdge && selectedEdgeData}
+            <div class="prop-section">
+              <h3>Transform: {selectedEdgeData.transformLabel}</h3>
+              <p class="prop-kind">Mode: {selectedEdgeData.mode}</p>
+
+              {#if selectedEdgeData.result}
+                <p class="prop-result" class:sat={selectedEdgeData.result === 'SAT'} class:unsat={selectedEdgeData.result === 'UNSAT'}>
+                  Result: {selectedEdgeData.result}
+                </p>
+              {/if}
+
+              {#if selectedEdgeData.trace && selectedEdgeData.trace.steps.length > 0}
+                <div class="trace-section">
+                  <h4>Trace</h4>
+                  <TraceScrubber
+                    trace={selectedEdgeData.trace}
+                    onStep={(i) => handleEdgeTraceStep(selectedEdge.id, i)}
+                  />
+                </div>
+              {/if}
+            </div>
+          {:else if selectedNode}
             <div class="prop-section">
               <h3>Selected: {selectedNode.data.label}</h3>
               <p class="prop-kind">Kind: {selectedNode.data.kind}</p>
@@ -260,12 +371,14 @@
             </div>
           {:else}
             <div class="no-selection">
-              <p>Select a node to view properties</p>
+              <p>Select a node or edge to view properties</p>
               <div class="help">
                 <p><strong>Shortcuts:</strong></p>
                 <ul>
                   <li>Drag from handle → Transform</li>
                   <li>Double-click → Expand</li>
+                  <li>Click edge → Trace controls</li>
+                  <li>Double-click edge → Focus view</li>
                   <li>Delete/Backspace → Remove</li>
                   <li>ESC → Collapse / Cancel</li>
                 </ul>
@@ -438,6 +551,25 @@
     font-size: 0.85rem;
     color: #666;
     margin: 0.25rem 0;
+  }
+
+  .prop-result {
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin: 0.25rem 0;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    display: inline-block;
+  }
+
+  .prop-result.sat {
+    background: #e6f9e6;
+    color: #2a7e2a;
+  }
+
+  .prop-result.unsat {
+    background: #fde8e8;
+    color: #c33;
   }
 
   .trace-section {

@@ -4,6 +4,7 @@ import type { Prop } from '$lib/ast/propositional';
 import type { HornFormula, CNF, Clause } from '$lib/ast/horn';
 import type { CombTerm, ReductionStep } from '$lib/ast/combinator';
 import type { AlgorithmTrace } from '$lib/transforms/trace';
+import type { TransformType, TransformMode } from '$lib/transforms/types';
 
 // All supported node kinds
 export type NodeKind = 'formula' | 'cnf' | 'combinator';
@@ -118,14 +119,13 @@ export function isCombinatorNode(data: NodeData): data is CombinatorNodeData {
   return data.kind === 'combinator';
 }
 
-// Get available views for a node kind
-export function getViewsForKind(kind: NodeKind): ViewType[] {
-  switch (kind) {
-    case 'formula':
-      return ['latex', 'ast-tree', 'type-annotation', 'truth-table'];
-    case 'cnf':
-      return ['clause-list', 'factor-graph', 'resolution-dag', 'assignment', 'implication-graph'];
-    case 'combinator':
-      return ['term', 'reduction', 'type-derivation'];
-  }
+// Edge data for transform edges
+export interface TransformEdgeData {
+  [key: string]: unknown; // SvelteFlow Record<string,unknown> requirement
+  transformType: TransformType;
+  transformLabel: string;
+  mode: TransformMode;
+  result?: 'SAT' | 'UNSAT' | null;
+  trace?: AlgorithmTrace<unknown>;
 }
+

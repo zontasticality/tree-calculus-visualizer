@@ -1,22 +1,26 @@
 <script lang="ts">
-  import type { NodeKind, ViewType } from '$lib/nodes/types';
+  import type { NodeKind, ViewType, CNFSolverType } from '$lib/nodes/types';
   import { getViewsForKind } from '$lib/views/registry';
 
   let {
     kind,
     activeView,
     focused = false,
+    solverType,
+    hasHornFormula,
     onViewChange,
     onExpand,
   }: {
     kind: NodeKind;
     activeView: ViewType;
     focused?: boolean;
+    solverType?: CNFSolverType;
+    hasHornFormula?: boolean;
     onViewChange: (view: ViewType) => void;
     onExpand: () => void;
   } = $props();
 
-  const views = $derived(getViewsForKind(kind));
+  const views = $derived(getViewsForKind(kind, { solverType, hasHornFormula }));
 </script>
 
 <div class="node-header">

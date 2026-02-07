@@ -1,12 +1,17 @@
 // View registry - maps node kinds to available views
 
-import type { NodeKind, ViewType, FormulaView, CNFView, CombinatorView } from '$lib/nodes/types';
+import type { NodeKind, ViewType, FormulaView, CNFView, CombinatorView, CNFSolverType } from '$lib/nodes/types';
 import type { Component } from 'svelte';
 
 export interface ViewDefinition {
   id: ViewType;
   label: string;
   icon: string;
+}
+
+export interface ViewFilterOptions {
+  solverType?: CNFSolverType;
+  hasHornFormula?: boolean;
 }
 
 // View definitions per node kind
@@ -31,12 +36,31 @@ export const combinatorViews: ViewDefinition[] = [
   { id: 'type-derivation', label: 'Type', icon: 'τ' },
 ];
 
-export function getViewsForKind(kind: NodeKind): ViewDefinition[] {
+// CNF views filtered by solver type
+const cnfViewsBySolver: Record<CNFSolverType, CNFView[]> = {
+  hornsat: ['clause-list', 'factor-graph'],
+  resolution: ['clause-list', 'resolution-dag'],
+  dpll: ['clause-list', 'assignment'],
+  '2sat': ['clause-list', 'implication-graph'],
+};
+
+export function getViewsForKind(kind: NodeKind, options?: ViewFilterOptions): ViewDefinition[] {
   switch (kind) {
     case 'formula':
       return formulaViews;
-    case 'cnf':
+    case 'cnf': {
+      if (options?.solverType) {
+        const allowedIds = cnfViewsBySolver[options.solverType];
+        return cnfViews.filter(v => allowedIds.includes(v.id as CNFView));
+      }
+      // No solver: show clause-list, and factor-graph only if Horn formula present
+      if (options && !options.solverType) {
+        const ids: CNFView[] = ['clause-list'];
+        if (options.hasHornFormula) ids.push('factor-graph');
+        return cnfViews.filter(v => ids.includes(v.id as CNFView));
+      }
       return cnfViews;
+    }
     case 'combinator':
       return combinatorViews;
   }

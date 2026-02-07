@@ -10,15 +10,17 @@
     type Node,
     type Edge,
     type NodeTypes,
+    type EdgeTypes,
     type OnConnectEnd,
     MarkerType,
   } from '@xyflow/svelte';
 
-  import type { NodeData } from '$lib/nodes/types';
+  import type { NodeData, TransformEdgeData } from '$lib/nodes/types';
   import type { TransformDefinition } from '$lib/transforms/types';
   import { getAvailableTransforms, executeTransform } from '$lib/transforms/registry';
   import CustomNode from './CustomNode.svelte';
   import TransformPickerNode from './TransformPickerNode.svelte';
+  import TransformEdge from './TransformEdge.svelte';
 
   // Props from parent
   let {
@@ -27,12 +29,14 @@
     focusedNodeId = null as string | null,
     onNodeSelect,
     onNodeExpand,
+    onEdgeSelect,
   }: {
     nodes: Node[];
     edges: Edge[];
     focusedNodeId?: string | null;
     onNodeSelect?: (nodeId: string | null) => void;
     onNodeExpand?: (nodeId: string) => void;
+    onEdgeSelect?: (edgeId: string | null) => void;
   } = $props();
 
   // Picker node data type
@@ -48,6 +52,10 @@
     picker: TransformPickerNode as any,
   };
 
+  const edgeTypes: EdgeTypes = {
+    transform: TransformEdge as any,
+  };
+
   // Get SvelteFlow utilities
   const { screenToFlowPosition, fitView } = useSvelteFlow();
 
@@ -60,6 +68,8 @@
 
   function handleNodeClick({ node }: { node: Node; event: MouseEvent | TouchEvent }) {
     if (node.type !== 'custom') return;
+
+    onEdgeSelect?.(null);
 
     const now = Date.now();
     if (node.id === lastClickNodeId && now - lastClickTime < 300) {
@@ -83,6 +93,7 @@
     }
 
     onNodeSelect?.(null);
+    onEdgeSelect?.(null);
     // Remove any picker nodes and their edges (except recently created ones)
     const pickerNodes = nodes.filter(n => n.type === 'picker' && !recentPickerIds.has(n.id));
     recentPickerIds.clear();
@@ -206,12 +217,27 @@
       data: result.outputData,
     };
 
-    // Create final edge (replacing the picker edge)
+    // Determine SAT/UNSAT result badge from output label
+    const outputLabel = result.outputData.label;
+    let resultBadge: 'SAT' | 'UNSAT' | null = null;
+    if (outputLabel === 'SAT') resultBadge = 'SAT';
+    else if (outputLabel === 'UNSAT') resultBadge = 'UNSAT';
+
+    // Create final edge with transform data
+    const edgeData: TransformEdgeData = {
+      transformType: transform.type,
+      transformLabel: transform.label,
+      mode: transform.mode,
+      result: resultBadge,
+      trace: result.trace,
+    };
+
     const newEdge: Edge = {
       id: `e-${sourceNode.id}-${newNode.id}`,
       source: sourceNode.id,
       target: newNode.id,
-      label: transform.label,
+      type: 'transform',
+      data: edgeData,
       markerEnd: { type: MarkerType.ArrowClosed },
     };
 
@@ -233,6 +259,7 @@
   bind:nodes
   bind:edges
   {nodeTypes}
+  {edgeTypes}
   fitView
   zoomOnDoubleClick={false}
   onnodeclick={handleNodeClick}

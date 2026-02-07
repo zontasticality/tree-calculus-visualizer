@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeData, ViewType } from '$lib/nodes/types';
+  import { getViewsForKind } from '$lib/views/registry';
   import NodeHeader from './NodeHeader.svelte';
   import ViewContainer from './ViewContainer.svelte';
   import TraceScrubber from '$lib/components/TraceScrubber.svelte';
@@ -22,6 +23,16 @@
   const hasTrace = $derived(
     (data.kind === 'cnf' || data.kind === 'combinator') && !!data.trace
   );
+  const solverType = $derived(data.kind === 'cnf' ? data.solverType : undefined);
+  const hasHornFormula = $derived(data.kind === 'cnf' ? !!data.hornFormula : false);
+
+  // Auto-switch activeView if current view is no longer available
+  $effect(() => {
+    const available = getViewsForKind(data.kind, { solverType, hasHornFormula });
+    if (available.length > 0 && !available.some(v => v.id === data.activeView)) {
+      callbacks.onViewChange(id, available[0].id);
+    }
+  });
 
   function handleViewChange(view: ViewType) {
     callbacks.onViewChange(id, view);
@@ -39,11 +50,13 @@
     kind={data.kind}
     activeView={data.activeView}
     focused={isFocused}
+    {solverType}
+    {hasHornFormula}
     onViewChange={handleViewChange}
     onExpand={handleExpand}
   />
 
-  <div class="node-content">
+  <div class="node-content nowheel">
     <ViewContainer {data} compact={!isFocused} />
   </div>
 
@@ -93,7 +106,7 @@
   .node-content {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: auto;
     display: flex;
     flex-direction: column;
   }
